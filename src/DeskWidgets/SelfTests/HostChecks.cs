@@ -23,6 +23,14 @@ internal static class HostChecks
                 using var image = File.Create(Path.Combine(AppContext.BaseDirectory, name + ".png"));
                 await Browser(window).CoreWebView2.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png, image);
             }
+            if (Environment.GetCommandLineArgs().Contains("--egress-ip-only"))
+            {
+                await EgressIpChecks.Run();
+                await App.ShutdownCompositionAsync();
+                File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "self-test.txt"), "PASS: egress IP card and exit changes");
+                Application.Current.Shutdown(0);
+                return;
+            }
             var state = new WidgetState();
             Check(state.IsValid(), "Default state");
             state.Left = double.NaN; Check(!state.IsValid(), "Reject NaN position");
@@ -36,7 +44,7 @@ internal static class HostChecks
                 await App.ShutdownCompositionAsync(); File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "self-test.txt"), "PASS: targeted widget checks"); Application.Current.Shutdown(0); return;
             }
             var definitions = manager.Scan();
-            Check(definitions.Count == 15, "All fifteen plugins must be discoverable");
+            Check(definitions.Count == 16, "All sixteen plugins must be discoverable");
             var weatherCardDefinition = definitions.Single(d => d.Directory == "weather-card");
             Check(weatherCardDefinition.Width == 340 && weatherCardDefinition.Height == 210 && weatherCardDefinition.MinWidth == 260 && weatherCardDefinition.MinHeight == 160, "defaultWidth/defaultHeight manifest compatibility");
             Check(Application.Current.Windows.OfType<WidgetWindow>().Count() == 5, "Five separate default widgets");
@@ -273,12 +281,13 @@ internal static class HostChecks
             }
             await WeatherCardChecks.Run(manager);
             await TelemetryChecks.Run(manager);
+            await EgressIpChecks.Run();
             await UtilityChecks.Run(manager);
             await NotesLayoutChecks.Run(manager);
             await ClipboardResizeChecks.Run(manager);
             await ImageSleepChecks.Run(manager);
             await UnifiedWidgetChecks.Run(manager);
-            File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "self-test.txt"), "PASS: fifteen plugins, independent profiles, event-driven drag bridge/handle and bounded USER handles, single drop/cancel, unlock-only controls, NOZORDER, capture divider, changed module bytes after reload, Weather Card, four system chart layouts, native metrics/Core Audio, safe audio command preview, five utility plugins/component center/media read attempt/workspace validation, four-chart overview, history/desktop readonly notes, right arrangement/minimum-size invariants, eight-way outline resize, clipboard native listener/full-copy/width-wrap/pause, PNG images/adaptive layout, real renderer fullscreen sleep/wake, unified clock/weather catalog and region creation, appearance, config restore and safe exit");
+            File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "self-test.txt"), "PASS: sixteen plugins, independent profiles, event-driven drag bridge/handle and bounded USER handles, single drop/cancel, unlock-only controls, NOZORDER, capture divider, changed module bytes after reload, Weather Card, four system chart layouts, native metrics/Core Audio, egress IP card and exit changes, safe audio command preview, five utility plugins/component center/media read attempt/workspace validation, four-chart overview, history/desktop readonly notes, right arrangement/minimum-size invariants, eight-way outline resize, clipboard native listener/full-copy/width-wrap/pause, PNG images/adaptive layout, real renderer fullscreen sleep/wake, unified clock/weather catalog and region creation, appearance, config restore and safe exit");
             await manager.WaitForWindowsAsync();
             manager.Dispose();
             await Application.Current.Dispatcher.InvokeAsync(static () => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);

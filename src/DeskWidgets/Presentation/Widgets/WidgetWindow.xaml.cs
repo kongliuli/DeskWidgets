@@ -191,6 +191,11 @@ public partial class WidgetWindow : Window
                     if (json.RootElement.TryGetProperty("command", out var command) && command.ValueKind == JsonValueKind.String) _ = manager.Media.Command(this, command.GetString() ?? ""); break;
                 case "openWorkspaceTarget" when !State.Locked && State.WidgetName == "workspace-launcher":
                     if (json.RootElement.TryGetProperty("target", out var target) && target.ValueKind == JsonValueKind.String) WorkspaceLauncher.Open(this, target.GetString() ?? ""); break;
+                case "subscribeEgressIp" when State.WidgetName == "egress-ip":
+                    if (json.RootElement.TryGetProperty("enabled", out var egressFlag) && egressFlag.ValueKind == JsonValueKind.True)
+                        manager.EgressIp.Subscribe(this);
+                    else manager.EgressIp.Remove(this);
+                    break;
                 case "subscribeSystemMetrics" when State.WidgetName == "system-monitor":
                     MetricChannels channels = MetricChannels.None;
                     if (json.RootElement.TryGetProperty("channels", out var list) && list.ValueKind == JsonValueKind.Array)
@@ -233,7 +238,7 @@ public partial class WidgetWindow : Window
     {
         if (disposed) return;
         disposed = true;
-        manager.Telemetry.Remove(this); manager.Media.Remove(this); manager.Notes.Remove(this); manager.Clipboard.Remove(this);
+        manager.EgressIp.Remove(this); manager.Telemetry.Remove(this); manager.Media.Remove(this); manager.Notes.Remove(this); manager.Clipboard.Remove(this);
         dragSession?.Dispose();
         source?.RemoveHook(WndProc);
         Browser.Dispose();
@@ -252,7 +257,7 @@ public partial class WidgetWindow : Window
         IsSleeping = sleeping;
         if (sleeping)
         {
-            FinishOutlineDrag(true); manager.Notes.Remove(this); manager.Telemetry.Remove(this); manager.Media.Remove(this); manager.Clipboard.Remove(this);
+            FinishOutlineDrag(true); manager.EgressIp.Remove(this); manager.Notes.Remove(this); manager.Telemetry.Remove(this); manager.Media.Remove(this); manager.Clipboard.Remove(this);
             Browser.Visibility = Visibility.Hidden; Hide();
         }
         else

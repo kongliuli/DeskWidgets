@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>出口 IP 检测</title>
+  <link rel="stylesheet" href="https://assets.widgets.local/base.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="widget">
+    <div class="content">
+      <h1>公网出口 IP</h1>
+      <p id="public-ip" dir="ltr">—</p>
+      <dl>
+        <dt>网络归属</dt>
+        <dd id="network">—</dd>
+        <dt>风险评分</dt>
+        <dd class="risk" title="IPQuery 风险评分，分数越高表示风险越高">
+          <strong id="risk-score">暂无评分</strong>
+          <span id="risk-unit" hidden>/ 100</span>
+          <small>IPQuery</small>
+        </dd>
+      </dl>
+      <footer id="status" role="status">正在检测出口…</footer>
+    </div>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

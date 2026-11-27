@@ -15,6 +15,7 @@ public sealed class WidgetManager : IDisposable
     internal NotesService Notes { get; }
     internal MediaService Media { get; } = new();
     internal TelemetryService Telemetry { get; } = new(System.Windows.Application.Current.Dispatcher);
+    internal EgressIpService EgressIp { get; }
     public string WidgetsRoot { get; }
     private readonly IWidgetLayoutRepository layoutRepository;
     private readonly IWidgetCatalog widgetCatalog;
@@ -29,11 +30,12 @@ public sealed class WidgetManager : IDisposable
     private bool writableConfig = true;
     private readonly HashSet<string> changedWidgets = new(StringComparer.OrdinalIgnoreCase);
     private bool reloadShared;
-    internal WidgetManager(string widgetsRoot, IWidgetCatalog widgetCatalog, IWidgetLayoutRepository layoutRepository, INoteHistoryRepository noteHistoryRepository)
+    internal WidgetManager(string widgetsRoot, IWidgetCatalog widgetCatalog, IWidgetLayoutRepository layoutRepository, INoteHistoryRepository noteHistoryRepository, EgressIpService? egressIp = null)
     {
         WidgetsRoot = widgetsRoot;
         this.widgetCatalog = widgetCatalog;
         this.layoutRepository = layoutRepository;
+        EgressIp = egressIp ?? new EgressIpService();
         Notes = new NotesService(this, noteHistoryRepository);
         Directory.CreateDirectory(WidgetsRoot);
         saveTimer.Tick += (_, _) => { saveTimer.Stop(); Save(); Changed?.Invoke(); };
@@ -139,7 +141,7 @@ public sealed class WidgetManager : IDisposable
     {
         if (disposing) return;
         disposing = true; fullscreen.Dispose(); watcher?.Dispose(); watcher = null;
-        Telemetry.Dispose(); Media.Dispose(); Notes.Dispose(); Clipboard.Dispose();
+        EgressIp.Dispose(); Telemetry.Dispose(); Media.Dispose(); Notes.Dispose(); Clipboard.Dispose();
         saveTimer.Stop(); reloadTimer.Stop(); desktopTimer.Stop(); Save();
         foreach (var window in windows.ToArray()) window.Close();
     }

@@ -14,7 +14,7 @@ internal static class UnifiedWidgetChecks
     {
         static void Check(bool ok, string reason) { if (!ok) throw new InvalidOperationException(reason); }
         var catalog = manager.Catalog();
-        Check(catalog.Count == 11 && catalog.Count(d => WidgetKinds.Family(d.Directory) == "world-clock") == 1 && catalog.Count(d => WidgetKinds.Family(d.Directory) == "weather-card") == 1, "Clock aliases and legacy weather become two catalog families");
+        Check(catalog.Count == 12 && catalog.Count(d => WidgetKinds.Family(d.Directory) == "world-clock") == 1 && catalog.Count(d => WidgetKinds.Family(d.Directory) == "weather-card") == 1, "Clock aliases and legacy weather become two catalog families");
         Check(WidgetKinds.Context(new WidgetState { WidgetName = "clock-beijing" }) == "北京" && WidgetKinds.Context(new WidgetState { WidgetName = "clock-new-york" }) == "纽约 · 美东", "Legacy region fallback preserves old config without migration");
         await Application.Current.Dispatcher.InvokeAsync(static () => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle); await manager.WaitForWindowsAsync();
         foreach (var legacy in manager.OpenWindows.Where(w => w.State.WidgetName is "clock-beijing" or "clock-new-york" or "clock-los-angeles"))
@@ -61,6 +61,6 @@ internal static class UnifiedWidgetChecks
         var (weather2, wc2) = await Open(nanjing);
         Check(await wc2.ExecuteScriptAsync("JSON.parse(localStorage.getItem('weather-card.city')).name==='南京'") == "true" && await wc.ExecuteScriptAsync("JSON.parse(localStorage.getItem('weather-card.city')).name==='东京'") == "true", "Weather instances retain independent cities");
         weather.Close(); weather2.Close(); clock.Close();
-        File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "unified-widget-test.txt"), "PASS: 11 catalog families, legacy timezone fallback, native timezone/city creation dialogs, geocoding validation, isolated bootstrap preferences, header timezone/background/native context, lock label, reload persistence and weather multi-instance city isolation");
+        File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "unified-widget-test.txt"), "PASS: 12 catalog families, legacy timezone fallback, native timezone/city creation dialogs, geocoding validation, isolated bootstrap preferences, header timezone/background/native context, lock label, reload persistence and weather multi-instance city isolation");
     }
 }

@@ -32,7 +32,7 @@ foreach ($framework in $runtime.runtimeOptions.includedFrameworks) {
 }
 $forbidden = Get-ChildItem -LiteralPath $publishRoot -Recurse -File | Where-Object { $_.Name -in @('config.json','config.json.tmp','notes-history.json','notes-history.json.bak','notes-history.json.tmp','input-trace.jsonl','DeskWidgets.log') -or $_.Name -like '*.pdb' -or $_.Name -like '*.runtimeconfig.dev.json' }
 if ($forbidden) { throw "Private/development files found in publish output: $($forbidden.Name -join ', ')" }
-if ((Get-ChildItem -LiteralPath (Join-Path $publishRoot 'widgets') -Filter widget.json -Recurse -File).Count -ne 15) { throw 'Widget resources incomplete' }
+if ((Get-ChildItem -LiteralPath (Join-Path $publishRoot 'widgets') -Filter widget.json -Recurse -File).Count -ne 16) { throw 'Widget resources incomplete' }
 $archiveName = "DeskWidgets-v$Version-win-x64.zip"
 $archive = Join-Path $outputRoot $archiveName
 Compress-Archive -Path (Join-Path $publishRoot '*') -DestinationPath $archive -CompressionLevel Optimal
