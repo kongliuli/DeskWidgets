@@ -191,6 +191,9 @@ public partial class WidgetWindow : Window
                     if (json.RootElement.TryGetProperty("command", out var command) && command.ValueKind == JsonValueKind.String) _ = manager.Media.Command(this, command.GetString() ?? ""); break;
                 case "openWorkspaceTarget" when !State.Locked && State.WidgetName == "workspace-launcher":
                     if (json.RootElement.TryGetProperty("target", out var target) && target.ValueKind == JsonValueKind.String) WorkspaceLauncher.Open(this, target.GetString() ?? ""); break;
+                case "openEgressRadar" when !State.Locked && State.WidgetName == "egress-ip":
+                    manager.EgressIp.OpenRadar(this);
+                    break;
                 case "subscribeEgressIp" when State.WidgetName == "egress-ip":
                     if (json.RootElement.TryGetProperty("enabled", out var egressFlag) && egressFlag.ValueKind == JsonValueKind.True)
                         manager.EgressIp.Subscribe(this);

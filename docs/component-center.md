@@ -15,8 +15,10 @@
 - 轻量便签：纯文本，输入停止 400 ms 自动保存，失焦与页面退出补存；存储失败显示错误。锁定后禁止输入，只留解锁控制。无云同步/Markdown HTML 渲染。
 - 工作区快捷入口：每实例最多 30 项，手工填写名称及本机文件夹、已有 .lnk 或 HTTP(S) URL。逐项可删。仅明确点击才使用 Windows ShellExecute；拒绝 UNC/设备路径、脚本、直接 EXE、自定义协议和网址凭据。不解析 .lnk 的内部目标，快捷方式应由用户自行确认可信；本版无自动扫描/批量启动。
 - 专注与短待办：一个目标加 1–240 分钟计时，可暂停/重置。期限使用时间戳，后台暂停渲染不影响进度，重开实例继续。无待办清单、系统通知或声音。
-- **出口 IP 检测**显示公网 IP、运营商或组织、ASN、地区以及 IPQuery 的风险评分。评分为 0–100，数值越高表示该服务识别到的风险信号越强。打开卡片即可使用，无需密钥。[IPQuery 评分说明](https://ipquery.io/glossary/risk-score)
-- 检测请求遵循宿主的网络路径。按规则分流时，卡片显示访问 IPQuery 的出口；若为宿主进程配置了 HTTP(S) 代理环境变量，.NET 会优先使用它们。Windows 通知网络地址变化时提前检查，平时每 30 秒探测一次。多张卡共享探测，出口相同时复用归属和评分，完整资料每 6 小时更新。休眠或关闭最后一张卡后停止请求。
+- **出口 IP 检测**以 IPQuery 看到的公网 IP 为主出口，显示组织、ASN 和地区，并将该地址交给 IPQuery 和 proxycheck.io 分别查询。两行保留各自的风险分、网络类型及 VPN、代理、Tor 等标志。IPQuery 提供机房和移动网络标志，proxycheck.io 可直接标注住宅宽带、企业、无线或托管网络。各家的评分依据不同，字段缺失时保留空值。[IPQuery 字段说明](https://ipquery.io/developers/fields) · [proxycheck.io 文档](https://proxycheck.io/api/)
+- **Cloudflare Trace** 显示 Cloudflare 收到这次连接时看到的 IP、国家或地区、接入点和 WARP 状态。分流可能让它看到另一个出口，此时卡片显示两条地址。接入点指处理请求的 Cloudflare 数据中心。[Cloudflare Trace](https://developers.cloudflare.com/fundamentals/reference/cdn-cgi-endpoint/)
+- **Cloudflare Radar** 按主出口的 ASN 标注接入或中转运营商、托管或云或内容网络、组织网络或未分类。点击“查看官方分类”可在浏览器查看该 ASN 的公开页面。若要在卡内自动读取分类，给启动 DeskWidgets 的进程设置环境变量 `DESKWIDGETS_RADAR_TOKEN`，使用具有 Account → Radar → Read 权限的令牌，然后重新启动宿主。令牌只随 Radar API 请求发送。Radar 标签描述整个自治系统，具体网站是否触发验证取决于该站点对当次请求的判断。[分类定义](https://developers.cloudflare.com/changelog/post/2026-11-19-radar-as-types/) · [只读令牌说明](https://developers.cloudflare.com/radar/get-started/first-request/)
+- Windows 通知网络地址变化时提前检查，平时每 30 秒分别探测 IPQuery 和 Cloudflare 的出口，遵循宿主进程的代理路由。多张卡共享探测。IPQuery 完整资料与 Radar 分类缓存 6 小时，proxycheck.io 结果缓存 15 分钟，减少免密钥查询额度消耗。休眠或关闭最后一张卡后停止请求。
 
 其他网络监控功能、开发服务健康和磁盘卡仍暂缓。
 

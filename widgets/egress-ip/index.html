@@ -10,19 +10,53 @@
 <body>
   <main class="widget">
     <div class="content">
-      <h1>公网出口 IP</h1>
-      <p id="public-ip" dir="ltr">—</p>
-      <dl>
-        <dt>网络归属</dt>
-        <dd id="network">—</dd>
-        <dt>风险评分</dt>
-        <dd class="risk" title="IPQuery 风险评分，分数越高表示风险越高">
-          <strong id="risk-score">暂无评分</strong>
-          <span id="risk-unit" hidden>/ 100</span>
-          <small>IPQuery</small>
-        </dd>
-      </dl>
-      <footer id="status" role="status">正在检测出口…</footer>
+      <h1>公网出口 IP <small>IPQuery</small></h1>
+      <div id="card-content" role="region" aria-label="出口地址和各来源的检测结果" tabindex="0">
+        <p id="public-ip" dir="ltr">—</p>
+        <p class="network"><span>网络归属</span> <span id="network">—</span></p>
+
+        <section class="source" aria-labelledby="ipquery-name">
+          <h2 id="ipquery-name">IPQuery</h2>
+          <div>
+            <div class="result">
+              <strong id="ipquery-type">—</strong>
+              <span class="score" title="IPQuery 风险评分"><span id="risk-label" hidden>风险 </span><span id="risk-score">暂无评分</span><span id="risk-unit" hidden> / 100</span></span>
+            </div>
+            <p id="ipquery-signals" class="signals"></p>
+            <p id="ipquery-status" class="source-status"></p>
+          </div>
+        </section>
+        <section class="source" aria-labelledby="proxycheck-name">
+          <h2 id="proxycheck-name">proxycheck.io</h2>
+          <div>
+            <div class="result">
+              <strong id="proxycheck-type">—</strong>
+              <span class="score" title="proxycheck.io 风险评分"><span id="proxycheck-label" hidden>风险 </span><span id="proxycheck-score">暂无评分</span><span id="proxycheck-unit" hidden> / 100</span></span>
+            </div>
+            <p id="proxycheck-signals" class="signals"></p>
+            <p id="proxycheck-status" class="source-status"></p>
+          </div>
+        </section>
+        <section class="source" aria-labelledby="cf-name">
+          <h2 id="cf-name">Cloudflare Trace<small>请求出口</small></h2>
+          <div>
+            <p id="cf-ip" dir="ltr">—</p>
+            <p id="cf-route"></p>
+            <p id="cf-connection" class="signals"></p>
+            <p id="cf-status" class="source-status"></p>
+          </div>
+        </section>
+        <section class="source" aria-labelledby="radar-name">
+          <h2 id="radar-name">Cloudflare Radar<small>主出口 ASN 类型</small></h2>
+          <div>
+            <p><strong id="radar-category">—</strong> <span id="radar-asn"></span>
+              <button id="radar-open" class="functional-controls" type="button" hidden>查看官方分类</button>
+            </p>
+            <p id="radar-status" class="source-status"></p>
+          </div>
+        </section>
+        <footer id="status" role="status">正在检测出口…</footer>
+      </div>
     </div>
   </main>
   <script type="module" src="app.js"></script>
