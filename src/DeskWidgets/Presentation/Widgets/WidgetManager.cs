@@ -19,6 +19,7 @@ public sealed class WidgetManager : IDisposable
     internal GoogleQuotaService GoogleQuota { get; } = new(System.Windows.Application.Current.Dispatcher);
     internal DevPortsService DevPorts { get; } = new(System.Windows.Application.Current.Dispatcher);
     internal AwakeService Awake { get; } = new(System.Windows.Application.Current.Dispatcher);
+    internal LayoutPresetStore Presets { get; } = new();
     private readonly IWidgetService[] services;
     public string WidgetsRoot { get; }
     private readonly IWidgetLayoutRepository layoutRepository;
@@ -135,6 +136,63 @@ public sealed class WidgetManager : IDisposable
     public void PinAll(bool pinned) { foreach (var w in windows) w.IsPinnedTop = pinned; }
     public void ArrangeFromRight() { DesktopLayout.Arrange(windows.Cast<System.Windows.Window>().Concat(Notes.Windows).ToArray()); Notes.SavePositions(); ScheduleSave(); }
     public void ShrinkAll() { foreach (var window in windows.Cast<System.Windows.Window>().Concat(Notes.Windows)) { window.Width = window.MinWidth; window.Height = window.MinHeight; } Notes.SavePositions(); ScheduleSave(); }
+    public void SaveLayoutPreset(int slot, int? sourceScreenIndex = null)
+    {
+        var saved = Presets.SaveSlot(slot, windows.ToArray(), sourceScreenIndex);
+        string scope = sourceScreenIndex.HasValue ? $"屏幕 {sourceScreenIndex.Value + 1}" : "当前全部屏幕";
+        App.NotifyBalloon($"已保存 {saved.Name}", $"已将{scope}的 {saved.Items.Count} 张卡片排版覆盖保存到 {saved.Name}");
+        Changed?.Invoke();
+    }
+    public void ApplyLayoutPreset(int slot, int? targetScreenIndex = null)
+    {
+        if (disposing || App.IsExiting) return;
+        var preset = Presets.GetSlot(slot);
+        if (preset.Items.Count == 0)
+        {
+            App.NotifyBalloon($"{preset.Name} 为空", $"请先排好桌面后点「保存」覆盖到 {preset.Name}", warning: true);
+            return;
+        }
+        var screens = LayoutPresetStore.GetScreens();
+        var definitions = Scan();
+
+        // 仅关闭目标屏幕上的旧窗口（若 targetScreenIndex 为 null 则替换全桌面）
+        foreach (var existing in windows.ToArray())
+        {
+            if (!targetScreenIndex.HasValue || LayoutPresetStore.FindScreenIndex(existing, screens) == targetScreenIndex.Value)
+                existing.Close();
+        }
+
+        foreach (var item in preset.Items)
+        {
+            var def = definitions.Find(d => d.Directory == item.WidgetName);
+            if (def == null) continue;
+            int destIdx = targetScreenIndex ?? (item.ScreenIndex >= 0 && item.ScreenIndex < screens.Length ? item.ScreenIndex : 0);
+            var wa = screens[Math.Clamp(destIdx, 0, screens.Length - 1)].WorkAreaDips;
+            double width = Math.Max(def.MinWidth, item.Width);
+            double height = Math.Max(def.MinHeight, item.Height);
+            double left = Math.Clamp(wa.Left + item.RelLeft, wa.Left, Math.Max(wa.Left, wa.Right - width));
+            double top = Math.Clamp(wa.Top + item.RelTop, wa.Top, Math.Max(wa.Top, wa.Bottom - height));
+
+            var state = new WidgetState
+            {
+                WidgetName = item.WidgetName,
+                Left = left,
+                Top = top,
+                Width = width,
+                Height = height,
+                Topmost = item.Topmost,
+                Locked = item.Locked,
+                TimeZone = item.TimeZone,
+                City = item.City,
+                FeedId = item.FeedId
+            };
+            Open(def, state);
+        }
+        ScheduleSave();
+        string scope = targetScreenIndex.HasValue ? screens[Math.Clamp(targetScreenIndex.Value, 0, screens.Length - 1)].Label : "全桌面";
+        App.NotifyBalloon($"已切换 {preset.Name}", $"已在{scope}应用 {preset.Name}（{preset.Items.Count} 张卡片）");
+        Changed?.Invoke();
+    }
     public void ReloadAll() { if (disposing) return; foreach (var window in windows.ToArray()) window.Reload(); }
     internal bool DispatchWidgetMessage(WidgetWindow window, string type, JsonElement message)
     {

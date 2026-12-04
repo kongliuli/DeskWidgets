@@ -53,6 +53,9 @@ public sealed class ComponentCenter : Window
     private readonly WrapPanel flow = new() { Name = "ComponentFlow", Margin = new Thickness(-7, 4, -7, 0) };
     private readonly TextBlock summary = new();
     private readonly StackPanel filters = new() { Orientation = Orientation.Horizontal };
+    private readonly StackPanel presetSlotsPanel = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+    private readonly StackPanel screenPickerPanel = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+    private int? selectedScreenIndex = 0;
     private readonly ScrollViewer scroll;
     private readonly Style cardStyle;
     private readonly Style cardActiveStyle;
@@ -307,6 +310,33 @@ public sealed class ComponentCenter : Window
         titleCol.Children.Add(subtitle);
         brandWrap.Children.Add(titleCol);
         header.Children.Add(brandWrap);
+
+        // 布局方案 01-05 快捷条（支持按屏幕独立应用 & 覆盖保存）
+        var presetBar = new Border
+        {
+            Background = AlphaBrush("#142235", 190),
+            BorderBrush = Brush("#243952"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(13),
+            Padding = new Thickness(12, 8, 12, 8),
+            Margin = new Thickness(0, 0, 0, 10)
+        };
+        DockPanel.SetDock(presetBar, Dock.Top);
+        root.Children.Add(presetBar);
+
+        var presetDock = new DockPanel();
+        presetBar.Child = presetDock;
+        DockPanel.SetDock(presetSlotsPanel, Dock.Right);
+        presetDock.Children.Add(presetSlotsPanel);
+
+        var presetLeft = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var presetTitle = Text("布局方案", 12, AccentBlue);
+        presetTitle.FontWeight = FontWeights.SemiBold;
+        presetTitle.VerticalAlignment = VerticalAlignment.Center;
+        presetTitle.Margin = new Thickness(0, 0, 10, 0);
+        presetLeft.Children.Add(presetTitle);
+        presetLeft.Children.Add(screenPickerPanel);
+        presetDock.Children.Add(presetLeft);
 
         // 控制条：玻璃搜索框 + 分段筛选胶囊
         var controlBar = new Border
@@ -580,8 +610,62 @@ public sealed class ComponentCenter : Window
         foreach (var card in flow.Children.OfType<Border>()) card.Width = width;
     }
 
+    private void RefreshPresetsBar()
+    {
+        var screens = LayoutPresetStore.GetScreens();
+        if (selectedScreenIndex.HasValue && selectedScreenIndex.Value >= screens.Length)
+            selectedScreenIndex = 0;
+
+        screenPickerPanel.Children.Clear();
+        var targets = new (int? Index, string Label)[screens.Length + 1];
+        for (int i = 0; i < screens.Length; i++) targets[i] = (i, screens[i].Label);
+        targets[screens.Length] = (null, "全桌面");
+
+        foreach (var t in targets)
+        {
+            bool active = selectedScreenIndex == t.Index;
+            var btn = Button(t.Label, () => { selectedScreenIndex = t.Index; RefreshPresetsBar(); }, margin: new Thickness(0, 0, 4, 0));
+            btn.Padding = new Thickness(8, 4, 8, 4);
+            btn.FontSize = 11;
+            btn.Background = active ? AlphaBrush("#38BDF8", 44) : AlphaBrush("#0E1826", 180);
+            btn.BorderBrush = active ? AccentBlue : Brush("#24374E");
+            btn.Foreground = active ? AccentBlue : TextMuted;
+            screenPickerPanel.Children.Add(btn);
+        }
+
+        presetSlotsPanel.Children.Clear();
+        foreach (var slot in manager.Presets.ListSlots())
+        {
+            bool hasData = slot.Items.Count > 0;
+            var group = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 0, 0, 0) };
+            string label = hasData ? $"{slot.Slot:00} ({slot.Items.Count})" : $"{slot.Slot:00}";
+            var applyBtn = Button(label, () => manager.ApplyLayoutPreset(slot.Slot, selectedScreenIndex));
+            applyBtn.Padding = new Thickness(9, 4, 9, 4);
+            applyBtn.FontSize = 11;
+            applyBtn.ToolTip = hasData
+                ? $"在当前选定目标应用 {slot.Name}（已存 {slot.Items.Count} 张卡片，保存于 {slot.SavedAt:HH:mm}）"
+                : $"{slot.Name} 暂无存档，点击右侧「存」覆盖保存当前排版";
+            applyBtn.Background = hasData ? AlphaBrush("#10B981", 30) : AlphaBrush("#162335", 160);
+            applyBtn.BorderBrush = hasData ? AlphaBrush("#5EEAD4", 90) : Brush("#283C54");
+            applyBtn.Foreground = hasData ? AccentMint : TextSubtle;
+
+            var saveBtn = Button("存", () => manager.SaveLayoutPreset(slot.Slot, selectedScreenIndex), margin: new Thickness(2, 0, 0, 0));
+            saveBtn.Padding = new Thickness(6, 4, 6, 4);
+            saveBtn.FontSize = 10.5;
+            saveBtn.ToolTip = $"将当前选定目标的排版覆盖保存到 {slot.Name}";
+            saveBtn.Background = AlphaBrush("#1F3248", 180);
+            saveBtn.BorderBrush = Brush("#334D6B");
+            saveBtn.Foreground = TextMuted;
+
+            group.Children.Add(applyBtn);
+            group.Children.Add(saveBtn);
+            presetSlotsPanel.Children.Add(group);
+        }
+    }
+
     private void Refresh()
     {
+        RefreshPresetsBar();
         double offset = scroll.VerticalOffset;
         flow.Children.Clear();
         var definitions = manager.Catalog();

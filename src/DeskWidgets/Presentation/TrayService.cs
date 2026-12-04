@@ -147,6 +147,45 @@ public sealed class TrayService : IDisposable
             load.DropDownItems.Add(new Forms.ToolStripMenuItem("未找到有效挂件") { Enabled = false, ForeColor = TextMuted });
         }
         menu.Items.Add(load);
+
+        var presetsMenu = SubMenu("布局方案 (01–05)");
+        var screens = LayoutPresetStore.GetScreens();
+        var slots = manager.Presets.ListSlots();
+        foreach (var scr in screens)
+        {
+            int scrIdx = scr.Index;
+            var scrMenu = SubMenu($"{scr.Label} 切换方案");
+            foreach (var slot in slots)
+            {
+                int slotNum = slot.Slot;
+                string title = slot.Items.Count > 0 ? $"{slot.Name}  ({slot.Items.Count} 张)" : $"{slot.Name}  (空)";
+                var applyItem = Item(title, () => manager.ApplyLayoutPreset(slotNum, scrIdx), foreColor: slot.Items.Count > 0 ? AccentMint : TextMuted);
+                applyItem.Enabled = slot.Items.Count > 0;
+                scrMenu.DropDownItems.Add(applyItem);
+            }
+            presetsMenu.DropDownItems.Add(scrMenu);
+        }
+        var allApplyMenu = SubMenu("全桌面切换方案");
+        foreach (var slot in slots)
+        {
+            int slotNum = slot.Slot;
+            string title = slot.Items.Count > 0 ? $"{slot.Name}  ({slot.Items.Count} 张)" : $"{slot.Name}  (空)";
+            var applyItem = Item(title, () => manager.ApplyLayoutPreset(slotNum, null), foreColor: slot.Items.Count > 0 ? AccentBlue : TextMuted);
+            applyItem.Enabled = slot.Items.Count > 0;
+            allApplyMenu.DropDownItems.Add(applyItem);
+        }
+        presetsMenu.DropDownItems.Add(allApplyMenu);
+        presetsMenu.DropDownItems.Add(new Forms.ToolStripSeparator());
+
+        var saveMenu = SubMenu("保存 / 覆盖当前排版");
+        foreach (var slot in slots)
+        {
+            int slotNum = slot.Slot;
+            string suffix = slot.Items.Count > 0 ? $"覆盖 ({slot.Items.Count} 张)" : "新建存档";
+            saveMenu.DropDownItems.Add(Item($"{slot.Name} · {suffix}", () => manager.SaveLayoutPreset(slotNum, null), foreColor: AccentBlue));
+        }
+        presetsMenu.DropDownItems.Add(saveMenu);
+        menu.Items.Add(presetsMenu);
         menu.Items.Add(new Forms.ToolStripSeparator());
 
         menu.Items.Add(Item("锁定所有挂件位置", () => manager.LockAll(!manager.AllLocked), manager.AllLocked));
