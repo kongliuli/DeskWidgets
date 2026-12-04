@@ -8,7 +8,14 @@
 <body>
   <div class="widget quota-card">
     <div class="header">
-      <span class="title">Google AI 用量</span>
+      <div class="title-group">
+        <span id="cardTitle" class="title">AI 配额监控</span>
+        <select id="feedSelect" class="feed-select" title="切换监控数据源">
+          <option value="google-pro-1">Google Pro #1</option>
+          <option value="google-pro-2">Google Pro #2</option>
+          <option value="codex-pool">Codex 账号池</option>
+        </select>
+      </div>
       <div class="actions">
         <span id="updatedAt" class="muted">--:--</span>
         <button id="refreshBtn" class="icon-btn" type="button" title="立即刷新">↻</button>

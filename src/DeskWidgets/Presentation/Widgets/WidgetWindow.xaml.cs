@@ -208,15 +208,31 @@ public partial class WidgetWindow : Window
                     break;
                 case "subscribeGoogleQuota" when State.WidgetName == "google-quota":
                     if (json.RootElement.TryGetProperty("enabled", out var quotaFlag) && quotaFlag.ValueKind == JsonValueKind.True)
-                        manager.GoogleQuota.Subscribe(this);
+                    {
+                        string? subFeedId = json.RootElement.TryGetProperty("feedId", out var subFeedProp) && subFeedProp.ValueKind == JsonValueKind.String
+                            ? subFeedProp.GetString()
+                            : null;
+                        manager.GoogleQuota.Subscribe(this, subFeedId);
+                    }
                     else manager.GoogleQuota.Remove(this);
                     break;
                 case "refreshGoogleQuota" when !State.Locked && State.WidgetName == "google-quota":
-                    manager.GoogleQuota.RequestRefresh();
+                    string? refreshFeedId = json.RootElement.TryGetProperty("feedId", out var refreshFeedProp) && refreshFeedProp.ValueKind == JsonValueKind.String
+                        ? refreshFeedProp.GetString()
+                        : null;
+                    manager.GoogleQuota.RequestRefresh(refreshFeedId);
                     break;
                 case "openGoogleQuotaLogin" when !State.Locked && State.WidgetName == "google-quota":
-                    if (json.RootElement.TryGetProperty("url", out var loginUrl) && loginUrl.ValueKind == JsonValueKind.String)
-                        manager.GoogleQuota.OpenLogin(loginUrl.GetString());
+                    string? loginFeedId = json.RootElement.TryGetProperty("feedId", out var loginFeedProp) && loginFeedProp.ValueKind == JsonValueKind.String
+                        ? loginFeedProp.GetString()
+                        : null;
+                    string? loginId = json.RootElement.TryGetProperty("id", out var loginIdProp) && loginIdProp.ValueKind == JsonValueKind.String
+                        ? loginIdProp.GetString()
+                        : null;
+                    string? loginUrl = json.RootElement.TryGetProperty("url", out var loginUrlProp) && loginUrlProp.ValueKind == JsonValueKind.String
+                        ? loginUrlProp.GetString()
+                        : null;
+                    manager.GoogleQuota.RequestLogin(loginFeedId, loginId, loginUrl);
                     break;
                 case "subscribeSystemMetrics" when State.WidgetName == "system-monitor":
                     MetricChannels channels = MetricChannels.None;

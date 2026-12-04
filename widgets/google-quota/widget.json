@@ -1,7 +1,7 @@
 {
-  "name": "Google 全家桶用量",
+  "name": "AI 配额监控",
   "defaultWidth": 340,
-  "defaultHeight": 240,
+  "defaultHeight": 260,
   "minWidth": 260,
-  "minHeight": 160
+  "minHeight": 170
 }
