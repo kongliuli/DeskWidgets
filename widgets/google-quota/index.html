@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <link rel="stylesheet" href="https://assets.widgets.local/appearance.css" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="widget quota-card">
+    <div class="header">
+      <span class="title">Google AI 用量</span>
+      <div class="actions">
+        <span id="updatedAt" class="muted">--:--</span>
+        <button id="refreshBtn" class="icon-btn" type="button" title="立即刷新">↻</button>
+      </div>
+    </div>
+    <div id="list" class="list"></div>
+    <div id="statusBar" class="status muted">等待采集快照…</div>
+  </div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

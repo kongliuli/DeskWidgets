@@ -17,14 +17,14 @@ internal sealed class DesktopNoteWindow : Window
         ShowInTaskbar = false; ShowActivated = false; ResizeMode = ResizeMode.NoResize; Focusable = false; IsHitTestVisible = false;
         MinWidth = 240; MinHeight = 140; Width = state.Width; Height = state.Height;
         var text = new TextBlock { Text = state.Text, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Color.FromRgb(242, 230, 199)), FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis };
-        var panel = new DockPanel(); var label = new TextBlock { Text = state.CreatedAt.ToLocalTime().ToString("MM-dd HH:mm") + "   ·   随手记", Foreground = new SolidColorBrush(Color.FromRgb(180, 167, 139)), FontSize = 10, Margin = new Thickness(0, 0, 0, 10) }; DockPanel.SetDock(label, Dock.Top); panel.Children.Add(label); panel.Children.Add(text);
+        var panel = new DockPanel(); var label = new TextBlock { Text = state.CreatedAt.ToLocalTime().ToString("MM-dd HH:mm") + " · 随手记", Foreground = new SolidColorBrush(Color.FromRgb(180, 167, 139)), FontSize = 10, Margin = new Thickness(0, 0, 0, 10) }; DockPanel.SetDock(label, Dock.Top); panel.Children.Add(label); panel.Children.Add(text);
         Content = new Border { Padding = new Thickness(18), CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1), BorderBrush = new SolidColorBrush(Color.FromArgb(65, 230, 206, 150)), Background = new SolidColorBrush(Color.FromArgb(205, 36, 34, 29)), Child = panel, ClipToBounds = true };
         SourceInitialized += (_, _) =>
         {
             nint hwnd = new WindowInteropHelper(this).Handle;
             Win32Interop.SetLong(hwnd, Win32Interop.ExStyle, Win32Interop.GetLong(hwnd, Win32Interop.ExStyle) | 0x080000A0);
             HwndSource.FromHwnd(hwnd)?.AddHook(Hook);
-            ApplyLayer(); Win32Interop.SetWindowPos(hwnd, 0, state.X, state.Y, 0, 0, 0x15); Win32Interop.EnsureOnScreen(hwnd);
+            ApplyLayer(true); Win32Interop.SetWindowPos(hwnd, 0, state.X, state.Y, 0, 0, 0x15); Win32Interop.EnsureOnScreen(hwnd);
         };
     }
     private nint Hook(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
@@ -35,14 +35,16 @@ internal sealed class DesktopNoteWindow : Window
         if (message == 0x112 && ((long)wParam & 0xfff0) is 0xf020 or 0xf060) handled = true;
         return 0;
     }
-    internal void ApplyLayer(bool force = false)
+    internal void ApplyLayer(bool force = false, nint? cachedDesktopOwner = null)
     {
         nint hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == 0) return;
-        var owner = Win32Interop.DesktopOwner();
-        if (!force && Win32Interop.GetLong(hwnd, Win32Interop.Owner) == owner) return;
-        Win32Interop.SetLong(hwnd, Win32Interop.Owner, owner);
-        Win32Interop.SetWindowPos(hwnd, Win32Interop.Bottom, 0, 0, 0, 0, 0x13);
+        var owner = cachedDesktopOwner ?? Win32Interop.DesktopOwner();
+        bool ownerMatches = Win32Interop.GetLong(hwnd, Win32Interop.Owner) == owner;
+        bool zOrderHealthy = Win32Interop.IsAboveWindow(hwnd, owner);
+        if (!force && ownerMatches && zOrderHealthy) return;
+        if (!ownerMatches) Win32Interop.SetLong(hwnd, Win32Interop.Owner, owner);
+        Win32Interop.PlaceAboveDesktop(hwnd, owner);
     }
     internal void MoveToCursor()
     {

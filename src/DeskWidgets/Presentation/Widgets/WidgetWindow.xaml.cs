@@ -39,7 +39,7 @@ public partial class WidgetWindow : Window
     internal Task Initialization { get; private set; } = Task.CompletedTask;
     internal Task Reloading { get; private set; } = Task.CompletedTask;
     private readonly string virtualHost;
-    public bool IsPinnedTop { get => State.Topmost; set { State.Topmost = value; ApplyLayer(); PublishState(); manager.ScheduleSave(); } }
+    public bool IsPinnedTop { get => State.Topmost; set { State.Topmost = value; ApplyLayer(forceZOrder: true); PublishState(); manager.ScheduleSave(); } }
     internal WidgetWindow(WidgetManager manager, WidgetState state, WidgetDefinition definition)
     {
         InitializeComponent();
@@ -81,7 +81,7 @@ public partial class WidgetWindow : Window
         Win32Interop.SetLong(handle, Win32Interop.ExStyle, Win32Interop.GetLong(handle, Win32Interop.ExStyle) | 0x08000080);
         source = HwndSource.FromHwnd(handle); source?.AddHook(WndProc);
         Win32Interop.EnsureOnScreen(handle);
-        ApplyLayer();
+        ApplyLayer(forceZOrder: true);
     }
     private nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
     {
@@ -96,17 +96,24 @@ public partial class WidgetWindow : Window
         }
         return 0;
     }
-    internal void ApplyLayer()
+    internal void ApplyLayer(nint? cachedDesktopOwner = null, bool forceZOrder = false)
     {
         if (handle == 0 || disposed) return;
-        var owner = IsPinnedTop ? 0 : Win32Interop.DesktopOwner();
-        if (Win32Interop.GetLong(handle, Win32Interop.Owner) == owner && ((Win32Interop.GetLong(handle, Win32Interop.ExStyle) & 8) != 0) == IsPinnedTop) return;
+        var owner = IsPinnedTop ? 0 : (cachedDesktopOwner ?? Win32Interop.DesktopOwner());
+        bool ownerMatches = Win32Interop.GetLong(handle, Win32Interop.Owner) == owner;
+        bool topmostMatches = ((Win32Interop.GetLong(handle, Win32Interop.ExStyle) & 8) != 0) == IsPinnedTop;
+        bool zOrderHealthy = IsPinnedTop || Win32Interop.IsAboveWindow(handle, owner);
+        if (!forceZOrder && ownerMatches && topmostMatches && zOrderHealthy) return;
         // Use a desktop owner rather than SetParent: retain top-level WPF/DPI and native move semantics.
-        Win32Interop.SetLong(handle, Win32Interop.Owner, owner);
-        Topmost = IsPinnedTop;
-        Win32Interop.SetWindowPos(handle, IsPinnedTop ? Win32Interop.Topmost : Win32Interop.NotTopmost, 0, 0, 0, 0, 0x13);
-        if (!IsPinnedTop) Win32Interop.SetWindowPos(handle, Win32Interop.Bottom, 0, 0, 0, 0, 0x13);
-        manager.Notes.RefreshLayer(true);
+        if (!ownerMatches) Win32Interop.SetLong(handle, Win32Interop.Owner, owner);
+        if (!topmostMatches)
+        {
+            Topmost = IsPinnedTop;
+            Win32Interop.SetWindowPos(handle, IsPinnedTop ? Win32Interop.Topmost : Win32Interop.NotTopmost, 0, 0, 0, 0,
+                Win32Interop.SwpNoSize | Win32Interop.SwpNoMove | Win32Interop.SwpNoActivate | Win32Interop.SwpNoOwnerZOrder);
+        }
+        if (!IsPinnedTop) Win32Interop.PlaceAboveDesktop(handle, owner);
+        manager.Notes.RefreshLayer(true, cachedDesktopOwner);
     }
     private async Task InitializeBrowser()
     {
@@ -199,6 +206,18 @@ public partial class WidgetWindow : Window
                         manager.EgressIp.Subscribe(this);
                     else manager.EgressIp.Remove(this);
                     break;
+                case "subscribeGoogleQuota" when State.WidgetName == "google-quota":
+                    if (json.RootElement.TryGetProperty("enabled", out var quotaFlag) && quotaFlag.ValueKind == JsonValueKind.True)
+                        manager.GoogleQuota.Subscribe(this);
+                    else manager.GoogleQuota.Remove(this);
+                    break;
+                case "refreshGoogleQuota" when !State.Locked && State.WidgetName == "google-quota":
+                    manager.GoogleQuota.RequestRefresh();
+                    break;
+                case "openGoogleQuotaLogin" when !State.Locked && State.WidgetName == "google-quota":
+                    if (json.RootElement.TryGetProperty("url", out var loginUrl) && loginUrl.ValueKind == JsonValueKind.String)
+                        manager.GoogleQuota.OpenLogin(loginUrl.GetString());
+                    break;
                 case "subscribeSystemMetrics" when State.WidgetName == "system-monitor":
                     MetricChannels channels = MetricChannels.None;
                     if (json.RootElement.TryGetProperty("channels", out var list) && list.ValueKind == JsonValueKind.Array)
@@ -241,7 +260,7 @@ public partial class WidgetWindow : Window
     {
         if (disposed) return;
         disposed = true;
-        manager.EgressIp.Remove(this); manager.Telemetry.Remove(this); manager.Media.Remove(this); manager.Notes.Remove(this); manager.Clipboard.Remove(this);
+        manager.EgressIp.Remove(this); manager.GoogleQuota.Remove(this); manager.Telemetry.Remove(this); manager.Media.Remove(this); manager.Notes.Remove(this); manager.Clipboard.Remove(this);
         dragSession?.Dispose();
         source?.RemoveHook(WndProc);
         Browser.Dispose();
@@ -260,14 +279,14 @@ public partial class WidgetWindow : Window
         IsSleeping = sleeping;
         if (sleeping)
         {
-            FinishOutlineDrag(true); manager.EgressIp.Remove(this); manager.Notes.Remove(this); manager.Telemetry.Remove(this); manager.Media.Remove(this); manager.Clipboard.Remove(this);
+            FinishOutlineDrag(true); manager.EgressIp.Remove(this); manager.GoogleQuota.Remove(this); manager.Notes.Remove(this); manager.Telemetry.Remove(this); manager.Media.Remove(this); manager.Clipboard.Remove(this);
             Browser.Visibility = Visibility.Hidden; Hide();
         }
         else
         {
             Browser.CoreWebView2?.Resume(); Browser.Visibility = Visibility.Visible; Show();
             Win32Interop.EnsureOnScreen(handle);
-            Win32Interop.SetWindowPos(handle, IsPinnedTop ? Win32Interop.Topmost : Win32Interop.Bottom, 0, 0, 0, 0, 0x13);
+            ApplyLayer(forceZOrder: true);
         }
         RequestSleepSync();
         if (!sleeping && reloadAfterWake) { reloadAfterWake = false; Reload(); }
@@ -324,6 +343,7 @@ public partial class WidgetWindow : Window
         dragSession = new OutlineDragSession(this, origin, () => { dragSession = null; dragRequested = false; if (Mouse.Captured == this || Mouse.Captured == Browser) Mouse.Capture(null); });
         bool captured = Mouse.Capture(Browser, CaptureMode.Element);
         TraceInput(captured ? "capture-ok" : "capture-failed");
+        if (!captured) { dragSession.Dispose(); dragSession = null; }
         pointerDown = null;
     }
     private void FinishOutlineDrag(bool cancel)
@@ -356,7 +376,7 @@ public partial class WidgetWindow : Window
         var style = Win32Interop.GetLong(handle, Win32Interop.ExStyle);
         Win32Interop.SetLong(handle, Win32Interop.ExStyle, interactive ? style & ~0x08000000 : style | 0x08000000);
         if (interactive) { Win32Interop.SetForegroundWindow(handle); Browser.Focus(); }
-        else if (!IsPinnedTop) Win32Interop.SetWindowPos(handle, Win32Interop.Bottom, 0, 0, 0, 0, 0x13);
+        else if (!IsPinnedTop) ApplyLayer(forceZOrder: true);
         manager.Notes.RefreshLayer(true);
     }
     internal void ApplyLock()
@@ -396,7 +416,7 @@ public partial class WidgetWindow : Window
     }
     private void Capture()
     {
-        if (!IsLoaded || WindowState != WindowState.Normal) return;
+        if (!IsLoaded || WindowState != WindowState.Normal || dragSession != null) return;
         State.Left = Left; State.Top = Top; State.Width = ActualWidth; State.Height = ActualHeight;
         manager.ScheduleSave();
     }

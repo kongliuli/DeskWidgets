@@ -87,7 +87,7 @@ internal sealed class NotesService : IDisposable
         preview = null; dragging = null; dragOwner = null;
         if (note == null || window == null) return;
         window.MoveToCursor(); window.CaptureState(); note.Pinned = true;
-        try { Save(); pinned.Add(note.Id, window); window.ApplyLayer(); Publish(); }
+        try { Save(); pinned.Add(note.Id, window); window.ApplyLayer(true); Publish(); }
         catch { note.Pinned = false; window.Close(); throw; }
     }
     internal void CloseDesktop(string id)
@@ -103,7 +103,7 @@ internal sealed class NotesService : IDisposable
     }
     internal void Remove(WidgetWindow owner) { if (dragOwner == owner) CancelDrag(); }
     private void CancelDrag() { dragTimer.Stop(); preview?.Close(); preview = null; dragging = null; dragOwner = null; }
-    internal void RefreshLayer(bool force = false) { foreach (var window in pinned.Values) window.ApplyLayer(force); }
+    internal void RefreshLayer(bool force = false, nint? cachedDesktopOwner = null) { if (sleeping) return; foreach (var window in pinned.Values) window.ApplyLayer(force, cachedDesktopOwner); }
     internal void SavePositions() { if (pinned.Count == 0) return; foreach (var window in pinned.Values) window.CaptureState(); Save(); }
     private void Save()
     {

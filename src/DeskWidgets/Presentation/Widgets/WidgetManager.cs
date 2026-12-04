@@ -16,6 +16,7 @@ public sealed class WidgetManager : IDisposable
     internal MediaService Media { get; } = new();
     internal TelemetryService Telemetry { get; } = new(System.Windows.Application.Current.Dispatcher);
     internal EgressIpService EgressIp { get; }
+    internal GoogleQuotaService GoogleQuota { get; } = new(System.Windows.Application.Current.Dispatcher);
     public string WidgetsRoot { get; }
     private readonly IWidgetLayoutRepository layoutRepository;
     private readonly IWidgetCatalog widgetCatalog;
@@ -59,8 +60,14 @@ public sealed class WidgetManager : IDisposable
         watcher.Changed += changed; watcher.Created += changed; watcher.Deleted += changed; watcher.Renamed += (sender, e) => changed(sender, e);
         watcher.Error += (_, _) => System.Windows.Application.Current.Dispatcher.BeginInvoke(() => ReloadAll());
         watcher.EnableRaisingEvents = true;
-        // Explorer can restart; refresh the owner without creating another shell process.
-        desktopTimer.Tick += (_, _) => { if (IsSleeping) return; foreach (var window in windows.ToArray()) if (!window.IsPinnedTop) window.ApplyLayer(); Notes.RefreshLayer(); };
+        // Explorer can restart; refresh the owner once per tick without creating another shell process.
+        desktopTimer.Tick += (_, _) =>
+        {
+            if (IsSleeping) return;
+            nint desktopOwner = Win32Interop.DesktopOwner();
+            foreach (var window in windows.ToArray()) if (!window.IsPinnedTop) window.ApplyLayer(desktopOwner);
+            Notes.RefreshLayer(false, desktopOwner);
+        };
         desktopTimer.Start();
         fullscreen = new FullscreenMonitor(SetSleeping, !App.IsSelfTest);
     }
@@ -86,7 +93,7 @@ public sealed class WidgetManager : IDisposable
             foreach (var state in states) Open(definitions.First(d => d.Directory == state.WidgetName), state);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
-        { writableConfig = false; App.Report(new InvalidOperationException("无法恢复配置；本次运行不会覆盖原 config.json。" , error)); }
+        { writableConfig = false; App.Report(new InvalidOperationException("无法恢复配置；本次运行不会覆盖原 config.json。", error)); }
     }
     public void Open(WidgetDefinition definition, WidgetState? state = null)
     {
@@ -125,7 +132,7 @@ public sealed class WidgetManager : IDisposable
     public void ArrangeFromRight() { DesktopLayout.Arrange(windows.Cast<System.Windows.Window>().Concat(Notes.Windows).ToArray()); Notes.SavePositions(); ScheduleSave(); }
     public void ShrinkAll() { foreach (var window in windows.Cast<System.Windows.Window>().Concat(Notes.Windows)) { window.Width = window.MinWidth; window.Height = window.MinHeight; } Notes.SavePositions(); ScheduleSave(); }
     public void ReloadAll() { if (disposing) return; foreach (var window in windows.ToArray()) window.Reload(); }
-    internal void Remove(WidgetWindow window) { Telemetry.Remove(window); Media.Remove(window); Notes.Remove(window); Clipboard.Remove(window); windows.Remove(window); if (!disposing) ScheduleSave(); }
+    internal void Remove(WidgetWindow window) { EgressIp.Remove(window); GoogleQuota.Remove(window); Telemetry.Remove(window); Media.Remove(window); Notes.Remove(window); Clipboard.Remove(window); windows.Remove(window); if (!disposing) ScheduleSave(); }
     internal void ScheduleSave() { if (disposing) return; saveTimer.Stop(); saveTimer.Start(); }
     internal Task WaitForWindowsAsync() => Task.WhenAll(windows.ToArray().SelectMany(window => new[] { window.Initialization, window.Reloading, window.SleepTransition }));
     private void Save()
@@ -141,7 +148,7 @@ public sealed class WidgetManager : IDisposable
     {
         if (disposing) return;
         disposing = true; fullscreen.Dispose(); watcher?.Dispose(); watcher = null;
-        EgressIp.Dispose(); Telemetry.Dispose(); Media.Dispose(); Notes.Dispose(); Clipboard.Dispose();
+        EgressIp.Dispose(); GoogleQuota.Dispose(); Telemetry.Dispose(); Media.Dispose(); Notes.Dispose(); Clipboard.Dispose();
         saveTimer.Stop(); reloadTimer.Stop(); desktopTimer.Stop(); Save();
         foreach (var window in windows.ToArray()) window.Close();
     }

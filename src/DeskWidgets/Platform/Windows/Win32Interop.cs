@@ -6,7 +6,9 @@ namespace DeskWidgets;
 internal static class Win32Interop
 {
     internal const int ExStyle = -20, Owner = -8;
-    internal static readonly nint Bottom = 1, Topmost = -1, NotTopmost = -2;
+    internal const uint SwpNoSize = 0x0001, SwpNoMove = 0x0002, SwpNoZOrder = 0x0004, SwpNoActivate = 0x0010, SwpNoOwnerZOrder = 0x0200;
+    internal static readonly nint Top = 0, Bottom = 1, Topmost = -1, NotTopmost = -2;
+    private const uint GwHwndNext = 2, GwHwndPrev = 3;
     [StructLayout(LayoutKind.Sequential)]
     private struct QueueOptions { public int Size, ThreadType, ApartmentType; }
     [DllImport("CoreMessaging.dll")]
@@ -26,6 +28,7 @@ internal static class Win32Interop
     [DllImport("user32.dll")] internal static extern bool GetCursorPos(out Point point);
     [DllImport("user32.dll")] internal static extern uint GetGuiResources(nint process, uint flags);
     [DllImport("user32.dll")] internal static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] internal static extern nint GetWindow(nint hwnd, uint cmd);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
     private static extern nint GetLong64(nint hwnd, int index);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
@@ -69,5 +72,30 @@ internal static class Win32Interop
             return false;
         }, 0);
         return desktop;
+    }
+    internal static bool IsAboveWindow(nint hwnd, nint desktopOwner)
+    {
+        if (hwnd == 0 || desktopOwner == 0) return false;
+        nint current = GetWindow(hwnd, GwHwndNext);
+        int guard = 0;
+        while (current != 0 && guard++ < 512)
+        {
+            if (current == desktopOwner) return true;
+            current = GetWindow(current, GwHwndNext);
+        }
+        return false;
+    }
+    internal static void PlaceAboveDesktop(nint hwnd, nint desktopOwner)
+    {
+        const uint flags = SwpNoSize | SwpNoMove | SwpNoActivate | SwpNoOwnerZOrder;
+        if (desktopOwner == 0)
+        {
+            SetWindowPos(hwnd, Bottom, 0, 0, 0, 0, flags);
+            return;
+        }
+        nint prev = GetWindow(desktopOwner, GwHwndPrev);
+        while (prev == hwnd) prev = GetWindow(prev, GwHwndPrev);
+        nint insertAfter = prev != 0 ? prev : Top;
+        SetWindowPos(hwnd, insertAfter, 0, 0, 0, 0, flags);
     }
 }
