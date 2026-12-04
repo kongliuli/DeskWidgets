@@ -17,6 +17,9 @@ public sealed class WidgetManager : IDisposable
     internal TelemetryService Telemetry { get; } = new(System.Windows.Application.Current.Dispatcher);
     internal EgressIpService EgressIp { get; }
     internal GoogleQuotaService GoogleQuota { get; } = new(System.Windows.Application.Current.Dispatcher);
+    internal DevPortsService DevPorts { get; } = new(System.Windows.Application.Current.Dispatcher);
+    internal AwakeService Awake { get; } = new(System.Windows.Application.Current.Dispatcher);
+    private readonly IWidgetService[] services;
     public string WidgetsRoot { get; }
     private readonly IWidgetLayoutRepository layoutRepository;
     private readonly IWidgetCatalog widgetCatalog;
@@ -38,6 +41,7 @@ public sealed class WidgetManager : IDisposable
         this.layoutRepository = layoutRepository;
         EgressIp = egressIp ?? new EgressIpService();
         Notes = new NotesService(this, noteHistoryRepository);
+        services = [Clipboard, Notes, Media, Telemetry, EgressIp, GoogleQuota, DevPorts, Awake];
         Directory.CreateDirectory(WidgetsRoot);
         saveTimer.Tick += (_, _) => { saveTimer.Stop(); Save(); Changed?.Invoke(); };
         reloadTimer.Tick += (_, _) =>
@@ -104,7 +108,7 @@ public sealed class WidgetManager : IDisposable
     }
     public void OpenFromCatalog(WidgetDefinition definition)
     {
-        if (WidgetKinds.Family(definition.Directory) is not ("world-clock" or "weather-card")) { Open(definition); return; }
+        if (WidgetKinds.Family(definition.Directory) is not ("world-clock" or "weather-card" or "google-quota")) { Open(definition); return; }
         var dialog = new WidgetCreateDialog(definition);
         var owner = System.Windows.Application.Current.Windows.OfType<ComponentCenter>().FirstOrDefault(w => w.IsVisible);
         if (owner != null) dialog.Owner = owner; else dialog.WindowStartupLocation = System.Windows.WindowStartupLocation.CenterScreen;
@@ -132,7 +136,14 @@ public sealed class WidgetManager : IDisposable
     public void ArrangeFromRight() { DesktopLayout.Arrange(windows.Cast<System.Windows.Window>().Concat(Notes.Windows).ToArray()); Notes.SavePositions(); ScheduleSave(); }
     public void ShrinkAll() { foreach (var window in windows.Cast<System.Windows.Window>().Concat(Notes.Windows)) { window.Width = window.MinWidth; window.Height = window.MinHeight; } Notes.SavePositions(); ScheduleSave(); }
     public void ReloadAll() { if (disposing) return; foreach (var window in windows.ToArray()) window.Reload(); }
-    internal void Remove(WidgetWindow window) { EgressIp.Remove(window); GoogleQuota.Remove(window); Telemetry.Remove(window); Media.Remove(window); Notes.Remove(window); Clipboard.Remove(window); windows.Remove(window); if (!disposing) ScheduleSave(); }
+    internal bool DispatchWidgetMessage(WidgetWindow window, string type, JsonElement message)
+    {
+        foreach (var service in services)
+            if (service.TryHandleMessage(window, type, message)) return true;
+        return false;
+    }
+    internal void DetachWindow(WidgetWindow window) { foreach (var service in services) service.Remove(window); }
+    internal void Remove(WidgetWindow window) { DetachWindow(window); windows.Remove(window); if (!disposing) ScheduleSave(); }
     internal void ScheduleSave() { if (disposing) return; saveTimer.Stop(); saveTimer.Start(); }
     internal Task WaitForWindowsAsync() => Task.WhenAll(windows.ToArray().SelectMany(window => new[] { window.Initialization, window.Reloading, window.SleepTransition }));
     private void Save()
@@ -148,7 +159,7 @@ public sealed class WidgetManager : IDisposable
     {
         if (disposing) return;
         disposing = true; fullscreen.Dispose(); watcher?.Dispose(); watcher = null;
-        EgressIp.Dispose(); GoogleQuota.Dispose(); Telemetry.Dispose(); Media.Dispose(); Notes.Dispose(); Clipboard.Dispose();
+        foreach (var service in services) service.Dispose();
         saveTimer.Stop(); reloadTimer.Stop(); desktopTimer.Stop(); Save();
         foreach (var window in windows.ToArray()) window.Close();
     }

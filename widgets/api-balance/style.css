@@ -1,0 +1,24 @@
+.balance-card .background {
+  background:
+    radial-gradient(circle at 14% 12%, rgba(16, 185, 129, 0.16), transparent 48%),
+    linear-gradient(155deg, rgba(15, 23, 38, 0.92), rgba(9, 15, 26, 0.94));
+}
+.balance-card .content { padding: 14px 14px 10px; gap: 8px; text-shadow: none; }
+.header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 10px; }
+.title-group { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: #34d399; box-shadow: 0 0 8px #34d399; }
+.title { margin: 0; font-size: 13.5px; font-weight: 600; color: #f1f7fd; }
+.actions { display: flex; align-items: center; gap: 6px; }
+.updated { font-size: 10.5px; color: #9cb3c9; font-variant-numeric: tabular-nums; }
+.icon-btn { width: 24px; height: 24px; border-radius: 7px; border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.06); color: #e6f2ff; font-size: 13px; display: grid; place-items: center; }
+.icon-btn:hover { background: rgba(52,211,153,0.2); border-color: rgba(110,231,183,0.45); }
+.list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 9px; background: rgba(255,255,255,0.045); border: 1px solid rgba(255,255,255,0.08); }
+.meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.provider { font-size: 12px; font-weight: 600; color: #f1f7fd; }
+.detail { font-size: 10.5px; color: #9cb3c9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.amount { font-size: 15px; font-weight: 700; color: #6ee7b7; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.amount.err { font-size: 11px; color: #fca5a5; font-weight: 500; }
+.empty { flex: 1; display: grid; place-items: center; text-align: center; font-size: 11.5px; color: #9cb3c9; line-height: 1.5; padding: 12px; border: 1px dashed rgba(255,255,255,0.12); border-radius: 10px; }
+.status { font-size: 10.5px; color: #8ea7bf; }
+.status:empty { display: none; }

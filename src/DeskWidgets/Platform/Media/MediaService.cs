@@ -1,11 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows.Threading;
 using Windows.Media.Control;
 
 namespace DeskWidgets;
-internal sealed class MediaService : IDisposable
+internal sealed class MediaService : IWidgetService
 {
     private readonly HashSet<WidgetWindow> clients = [];
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
@@ -18,7 +19,22 @@ internal sealed class MediaService : IDisposable
         if (enabled) clients.Add(window); else clients.Remove(window);
         if (clients.Count == 0) { timer.Stop(); manager = null; } else { timer.Start(); _ = Update(); }
     }
-    internal void Remove(WidgetWindow window) => Subscribe(window, false);
+    public void Remove(WidgetWindow window) => Subscribe(window, false);
+    public bool TryHandleMessage(WidgetWindow window, string type, JsonElement message)
+    {
+        if (window.State.WidgetName != "media-player") return false;
+        switch (type)
+        {
+            case "subscribeMedia":
+                Subscribe(window, message.TryGetProperty("enabled", out var enabled) && enabled.ValueKind == JsonValueKind.True);
+                return true;
+            case "mediaCommand" when !window.State.Locked:
+                if (message.TryGetProperty("command", out var command) && command.ValueKind == JsonValueKind.String) _ = Command(window, command.GetString() ?? "");
+                return true;
+            default:
+                return false;
+        }
+    }
     private async Task Update()
     {
         if (disposed || busy || clients.Count == 0) return;

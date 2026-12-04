@@ -2,13 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Threading;
 
 namespace DeskWidgets;
 
-internal sealed class TelemetryService : IDisposable
+internal sealed class TelemetryService : IWidgetService
 {
     private readonly Dispatcher dispatcher;
     private readonly Dictionary<WidgetWindow, MetricChannels> metricClients = [];
@@ -32,7 +33,36 @@ internal sealed class TelemetryService : IDisposable
         if (enabled) audioClients[window] = meter; else audioClients.Remove(window);
         RefreshDemand();
     }
-    internal void Remove(WidgetWindow window) { metricClients.Remove(window); audioClients.Remove(window); RefreshDemand(); }
+    public void Remove(WidgetWindow window) { metricClients.Remove(window); audioClients.Remove(window); RefreshDemand(); }
+    public bool TryHandleMessage(WidgetWindow window, string type, JsonElement message)
+    {
+        if (window.State.WidgetName == "system-monitor" && type == "subscribeSystemMetrics")
+        {
+            MetricChannels channels = MetricChannels.None;
+            if (message.TryGetProperty("channels", out var list) && list.ValueKind == JsonValueKind.Array)
+                foreach (var channel in list.EnumerateArray()) if (channel.ValueKind == JsonValueKind.String)
+                    channels |= channel.GetString() switch { "cpu" => MetricChannels.Cpu, "gpu" => MetricChannels.Gpu, "memory" => MetricChannels.Memory, _ => MetricChannels.None };
+            SubscribeMetrics(window, channels);
+            return true;
+        }
+        if (window.State.WidgetName != "audio-control") return false;
+        switch (type)
+        {
+            case "subscribeAudio":
+                bool audioEnabled = message.TryGetProperty("enabled", out var audioFlag) && audioFlag.ValueKind == JsonValueKind.True;
+                bool meterEnabled = message.TryGetProperty("meter", out var meterFlag) && meterFlag.ValueKind == JsonValueKind.True;
+                SubscribeAudio(window, audioEnabled, meterEnabled);
+                return true;
+            case "setAudioVolume" when !window.State.Locked:
+                if (message.TryGetProperty("value", out var volumeValue) && volumeValue.ValueKind == JsonValueKind.Number && volumeValue.TryGetDouble(out var volume)) SetVolume(window, volume);
+                return true;
+            case "setAudioMute" when !window.State.Locked:
+                if (message.TryGetProperty("muted", out var muteValue) && muteValue.ValueKind is JsonValueKind.True or JsonValueKind.False) SetMute(window, muteValue.GetBoolean());
+                return true;
+            default:
+                return false;
+        }
+    }
     internal void SetVolume(WidgetWindow window, double value)
     {
         if (App.IsSelfTest && double.IsFinite(value) && value is >= 0 and <= 100) { window.PostTelemetry(new { type = "audioCommandPreview", volume = value }); return; }

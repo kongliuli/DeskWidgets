@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Concurrent;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.IO;
 using System.Linq;
@@ -11,8 +12,8 @@ using System.Windows.Interop;
 using System.Windows.Threading;
 
 namespace DeskWidgets;
-internal sealed record ClipboardEntry(string Id, string Text, DateTimeOffset CreatedAt, string Kind = "text", int Width = 0, int Height = 0, string? Thumbnail = null, [property: JsonIgnore] ClipboardImage? Image = null);
-internal sealed class ClipboardService : IDisposable
+internal sealed record ClipboardEntry(string Id, string Text, DateTimeOffset CreatedAt, string Kind = "text", int Width = 0, int Height = 0, string? Thumbnail = null, [property: JsonIgnore] ClipboardImage? Image = null, bool Pinned = false);
+internal sealed class ClipboardService : IWidgetService
 {
     private readonly Dispatcher ui = System.Windows.Application.Current.Dispatcher;
     private readonly HashSet<WidgetWindow> clients = [];
@@ -50,9 +51,68 @@ internal sealed class ClipboardService : IDisposable
         collectRequested = clients.Count > 0;
         Queue(() => { SetListening(collectRequested); SendState(window); });
     }
-    internal void Remove(WidgetWindow window) { if (!clients.Remove(window) || disposed) return; collectRequested = clients.Count > 0; Queue(() => SetListening(collectRequested)); }
+    public void Remove(WidgetWindow window) { if (!clients.Remove(window) || disposed) return; collectRequested = clients.Count > 0; Queue(() => SetListening(collectRequested)); }
+    public bool TryHandleMessage(WidgetWindow window, string type, JsonElement message)
+    {
+        if (window.State.WidgetName != "clipboard-cache") return false;
+        switch (type)
+        {
+            case "subscribeClipboard":
+                Subscribe(window, message.TryGetProperty("enabled", out var enabled) && enabled.ValueKind == JsonValueKind.True);
+                return true;
+            case "requestClipboard":
+                Request(window);
+                return true;
+            case "copyClipboardEntry":
+                if (message.TryGetProperty("id", out var clipboardId) && clipboardId.ValueKind == JsonValueKind.String) Copy(window, clipboardId.GetString() ?? "");
+                return true;
+            case "pinClipboardEntry" when !window.State.Locked:
+                if (message.TryGetProperty("id", out var pinId) && pinId.ValueKind == JsonValueKind.String) TogglePin(window, pinId.GetString() ?? "");
+                return true;
+            case "deleteClipboardEntry" when !window.State.Locked:
+                if (message.TryGetProperty("id", out var delId) && delId.ValueKind == JsonValueKind.String) DeleteEntry(window, delId.GetString() ?? "");
+                return true;
+            case "clearClipboardCache" when !window.State.Locked:
+                Clear(window);
+                return true;
+            default:
+                return false;
+        }
+    }
     internal void Request(WidgetWindow window) => Queue(() => SendState(window));
-    internal void Clear(WidgetWindow window) => Queue(() => { entries.Clear(); images.Clear(); Broadcast(); SendState(window); });
+    internal void Clear(WidgetWindow window) => Queue(() =>
+    {
+        var pinned = entries.Where(e => e.Pinned).ToList();
+        foreach (var removed in entries.Where(e => !e.Pinned)) images.TryRemove(removed.Id, out _);
+        entries.Clear();
+        entries.AddRange(pinned);
+        Broadcast();
+        SendState(window);
+    });
+    internal void TogglePin(WidgetWindow window, string id) => Queue(() =>
+    {
+        int idx = entries.FindIndex(item => item.Id == id);
+        if (idx < 0) return;
+        var updated = entries[idx] with { Pinned = !entries[idx].Pinned };
+        entries.RemoveAt(idx);
+        if (updated.Pinned) entries.Insert(0, updated);
+        else
+        {
+            int firstUnpinned = entries.FindIndex(item => !item.Pinned);
+            if (firstUnpinned < 0) entries.Add(updated); else entries.Insert(firstUnpinned, updated);
+        }
+        Broadcast();
+        Post(window, new { type = "clipboardResult", success = true, message = updated.Pinned ? "已收藏置顶（清空缓存时保留）" : "已取消收藏" });
+    });
+    internal void DeleteEntry(WidgetWindow window, string id) => Queue(() =>
+    {
+        int idx = entries.FindIndex(item => item.Id == id);
+        if (idx < 0) return;
+        entries.RemoveAt(idx);
+        images.TryRemove(id, out _);
+        Broadcast();
+        Post(window, new { type = "clipboardResult", success = true, message = "已删除该条记录" });
+    });
     internal void Copy(WidgetWindow window, string id) => Queue(() =>
     {
         var entry = entries.Find(item => item.Id == id);

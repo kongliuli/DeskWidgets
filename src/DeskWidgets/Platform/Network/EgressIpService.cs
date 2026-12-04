@@ -12,7 +12,7 @@ using System.Windows.Threading;
 
 namespace DeskWidgets;
 
-internal sealed class EgressIpService : IDisposable
+internal sealed class EgressIpService : IWidgetService
 {
     private sealed record Sample(string? Ip, string? Network, int? RiskScore, string Status,
         EgressClassification? IpQuery = null, EgressClassification? ProxyCheck = null,
@@ -105,9 +105,28 @@ internal sealed class EgressIpService : IDisposable
         Check();
     }
 
-    internal void Remove(WidgetWindow window)
+    public void Remove(WidgetWindow window)
     {
         if (subscribers.Remove(window) && subscribers.Count == 0) Stop();
+    }
+
+    public bool TryHandleMessage(WidgetWindow window, string type, JsonElement message)
+    {
+        if (window.State.WidgetName != "egress-ip") return false;
+        switch (type)
+        {
+            case "openEgressRadar" when !window.State.Locked:
+                OpenRadar(window);
+                return true;
+            case "subscribeEgressIp":
+                if (message.TryGetProperty("enabled", out var enabled) && enabled.ValueKind == JsonValueKind.True)
+                    Subscribe(window);
+                else
+                    Remove(window);
+                return true;
+            default:
+                return false;
+        }
     }
 
     private void OnNetworkChanged(object? sender, EventArgs args) =>

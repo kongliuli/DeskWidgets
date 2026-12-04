@@ -1,0 +1,27 @@
+.awake-card .background {
+  background:
+    radial-gradient(circle at 15% 15%, rgba(245, 158, 11, 0.14), transparent 48%),
+    linear-gradient(155deg, rgba(16, 23, 36, 0.92), rgba(10, 15, 24, 0.94));
+}
+.awake-card[data-active="true"] .background {
+  background:
+    radial-gradient(circle at 18% 15%, rgba(251, 191, 36, 0.28), transparent 52%),
+    linear-gradient(155deg, rgba(24, 28, 38, 0.94), rgba(12, 16, 26, 0.95));
+}
+.awake-card .content { padding: 14px 14px 10px; gap: 8px; text-shadow: none; }
+.header { display: flex; align-items: center; justify-content: space-between; padding-top: 8px; }
+.title-group { display: flex; align-items: center; gap: 7px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: #64748b; transition: background .2s, box-shadow .2s; }
+.awake-card[data-active="true"] .dot { background: #fbbf24; box-shadow: 0 0 10px #fbbf24; }
+.title { margin: 0; font-size: 13.5px; font-weight: 600; color: #f1f7fd; }
+.off-btn { padding: 2px 8px; font-size: 10.5px; border-radius: 7px; border: 1px solid rgba(252,165,165,0.45); background: rgba(239,68,68,0.18); color: #fecaca; }
+.off-btn[hidden] { display: none; }
+.hero { display: flex; flex-direction: column; gap: 2px; padding: 2px 2px; }
+.state-text { font-size: 20px; font-weight: 700; color: #e2e8f0; font-variant-numeric: tabular-nums; }
+.awake-card[data-active="true"] .state-text { color: #fde68a; }
+.sub-text { font-size: 11px; color: #94a3b8; }
+.presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.presets button { padding: 6px 0; font-size: 11.5px; font-weight: 600; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.05); color: #e2ecf7; transition: background .15s, border-color .15s; }
+.presets button:hover { background: rgba(251,191,36,0.2); border-color: rgba(251,191,36,0.5); color: #fef08a; }
+.screen-toggle { display: flex; align-items: center; gap: 6px; font-size: 10.5px; color: #9bb4cc; cursor: pointer; }
+.screen-toggle input { accent-color: #fbbf24; }

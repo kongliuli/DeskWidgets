@@ -44,7 +44,7 @@ internal static class HostChecks
                 await App.ShutdownCompositionAsync(); File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "self-test.txt"), "PASS: targeted widget checks"); Application.Current.Shutdown(0); return;
             }
             var definitions = manager.Scan();
-            Check(definitions.Count == 16, "All sixteen plugins must be discoverable");
+            Check(definitions.Count == 17, "All seventeen plugins must be discoverable");
             var weatherCardDefinition = definitions.Single(d => d.Directory == "weather-card");
             Check(weatherCardDefinition.Width == 340 && weatherCardDefinition.Height == 210 && weatherCardDefinition.MinWidth == 260 && weatherCardDefinition.MinHeight == 160, "defaultWidth/defaultHeight manifest compatibility");
             Check(Application.Current.Windows.OfType<WidgetWindow>().Count() == 5, "Five separate default widgets");

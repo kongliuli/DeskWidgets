@@ -75,10 +75,11 @@ internal static class Win32Interop
     }
     internal static bool IsAboveWindow(nint hwnd, nint desktopOwner)
     {
-        if (hwnd == 0 || desktopOwner == 0) return false;
+        if (hwnd == 0) return false;
+        if (desktopOwner == 0) return true;
         nint current = GetWindow(hwnd, GwHwndNext);
         int guard = 0;
-        while (current != 0 && guard++ < 512)
+        while (current != 0 && guard++ < 4096)
         {
             if (current == desktopOwner) return true;
             current = GetWindow(current, GwHwndNext);
@@ -97,5 +98,23 @@ internal static class Win32Interop
         while (prev == hwnd) prev = GetWindow(prev, GwHwndPrev);
         nint insertAfter = prev != 0 ? prev : Top;
         SetWindowPos(hwnd, insertAfter, 0, 0, 0, 0, flags);
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
+
+    internal static void EnableDarkTitleBar(nint hwnd, int? captionColorBgr = null, bool enableMica = false)
+    {
+        if (hwnd == 0) return;
+        int dark = 1;
+        if (DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int)) != 0)
+            DwmSetWindowAttribute(hwnd, 19, ref dark, sizeof(int));
+        if (captionColorBgr is int bgr)
+            DwmSetWindowAttribute(hwnd, 35, ref bgr, sizeof(int));
+        if (enableMica)
+        {
+            int mica = 2; // DWMSBT_MAINWINDOW (Win11 22H2+)
+            DwmSetWindowAttribute(hwnd, 38, ref mica, sizeof(int));
+        }
     }
 }

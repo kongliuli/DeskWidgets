@@ -15,14 +15,27 @@ internal sealed class WidgetCreateDialog : Window
     internal WidgetState? Selection { get; private set; }
     internal WidgetCreateDialog(WidgetDefinition definition)
     {
-        string family = WidgetKinds.Family(definition.Directory); bool clock = family == "world-clock";
-        Title = clock ? "新建世界时钟" : "新建天气"; Width = 430; Height = clock ? 230 : 340; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false;
-        Background = new SolidColorBrush(Color.FromRgb(25, 39, 56)); Foreground = Brushes.WhiteSmoke; WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        string family = WidgetKinds.Family(definition.Directory);
+        bool clock = family == "world-clock";
+        bool quota = family == "google-quota";
+        Title = clock ? "新建世界时钟" : quota ? "新建 AI 配额卡片" : "新建天气";
+        Width = 430; Height = clock ? 230 : quota ? 300 : 340;
+        ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false;
+        Background = new SolidColorBrush(Color.FromRgb(20, 32, 48)); Foreground = Brushes.WhiteSmoke; WindowStartupLocation = WindowStartupLocation.CenterOwner;
         NameScope.SetNameScope(this, new NameScope()); RegisterName("RegionChoice", choices);
         var root = new StackPanel { Margin = new Thickness(24) }; Content = root;
-        root.Children.Add(new TextBlock { Text = clock ? "选择这张时钟的地区" : "选择这张天气卡的城市", FontSize = 20 });
+        root.Children.Add(new TextBlock { Text = clock ? "选择这张时钟的地区" : quota ? "选择这张卡片监控的账号 / 渠道" : "选择这张天气卡的城市", FontSize = 18, FontWeight = FontWeights.SemiBold });
         root.Children.Add(choices);
+        TextBox? customFeed = null;
         if (clock) foreach (var zone in WidgetZones.Entries) choices.Items.Add(new ComboBoxItem { Content = zone.Name, Tag = zone.Zone });
+        else if (quota)
+        {
+            foreach (var preset in new[] { ("Antigravity（本机实时配额）", "antigravity"), ("Google Pro #1（独立账号）", "google-pro-1"), ("Google Pro #2（独立账号）", "google-pro-2"), ("Codex / Grok 用量汇报", "codex-pool") })
+                choices.Items.Add(new ComboBoxItem { Content = preset.Item1, Tag = preset.Item2 });
+            root.Children.Add(new TextBlock { Text = "或输入自定义 Feed ID（例如 google-pro-3、grok-work，留空用上方选项）", FontSize = 11, Foreground = Brushes.LightSteelBlue, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) });
+            customFeed = new TextBox { Padding = new Thickness(8, 6, 8, 6), Foreground = Brushes.Black, Margin = new Thickness(0, 0, 0, 14) };
+            root.Children.Add(customFeed);
+        }
         else
         {
             foreach (var city in new[] { new WidgetCity("南京",32.0603,118.7969), new("北京",39.9042,116.4074), new("上海",31.2304,121.4737), new("广州",23.1291,113.2644), new("深圳",22.5431,114.0579), new("纽约",40.7128,-74.006), new("洛杉矶",34.0522,-118.2437), new("伦敦",51.5074,-.1278), new("东京",35.6762,139.6503) }) choices.Items.Add(new ComboBoxItem { Content = city.Name, Tag = city });
@@ -55,7 +68,27 @@ internal sealed class WidgetCreateDialog : Window
         create.Click += (_, _) =>
         {
             if (choices.SelectedItem is not ComboBoxItem selected) return;
-            Selection = new WidgetState { WidgetName = definition.Directory, Width = definition.Width, Height = definition.Height, TimeZone = clock ? selected.Tag as string : null, City = !clock ? selected.Tag as WidgetCity : null };
+            string? selectedFeed = quota
+                ? GoogleQuotaService.NormalizeFeedId(!string.IsNullOrWhiteSpace(customFeed?.Text) ? customFeed.Text : selected.Tag as string)
+                : null;
+            double width = definition.Width;
+            double height = definition.Height;
+            if (quota && selectedFeed != null)
+            {
+                bool isCodexPool = selectedFeed.Contains("codex", StringComparison.OrdinalIgnoreCase) || selectedFeed.Contains("grok", StringComparison.OrdinalIgnoreCase);
+                bool isAntigravity = selectedFeed.Equals("antigravity", StringComparison.OrdinalIgnoreCase);
+                width = isCodexPool ? 410 : 360;
+                height = isCodexPool ? 390 : isAntigravity ? 270 : 240;
+            }
+            Selection = new WidgetState
+            {
+                WidgetName = definition.Directory,
+                Width = width,
+                Height = height,
+                TimeZone = clock ? selected.Tag as string : null,
+                City = !clock && !quota ? selected.Tag as WidgetCity : null,
+                FeedId = selectedFeed
+            };
             DialogResult = true;
         };
         cancel.Click += (_, _) => DialogResult = false; actions.Children.Add(cancel); actions.Children.Add(create); root.Children.Add(actions);

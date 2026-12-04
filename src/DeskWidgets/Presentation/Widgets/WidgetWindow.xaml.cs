@@ -14,6 +14,9 @@ namespace DeskWidgets;
 public partial class WidgetWindow : Window
 {
     private static readonly JsonSerializerOptions MessageJson = new(JsonSerializerDefaults.Web);
+    private static readonly bool InputTraceEnabled = string.Equals(Environment.GetEnvironmentVariable("DESKWIDGETS_TRACE_INPUT"), "1", StringComparison.Ordinal);
+    private static string? sharedEnvironmentUserData;
+    private static Task<CoreWebView2Environment>? sharedEnvironmentTask;
     // shortcut: this SDK keeps its capture divider internal; remove this lookup when the SDK publishes the setter.
     internal static readonly DependencyProperty? CaptureDividerProperty = typeof(Microsoft.Web.WebView2.Wpf.WebView2CompositionControl)
         .GetField("FpsDividerProperty", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)?.GetValue(null) as DependencyProperty;
@@ -48,6 +51,13 @@ public partial class WidgetWindow : Window
         virtualHost = $"w-{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(state.Id))).ToLowerInvariant()[..32]}.widgets.local";
         Title = definition.Name;
         MinWidth = definition.MinWidth; MinHeight = definition.MinHeight;
+        if (state.WidgetName == "google-quota")
+        {
+            string feed = GoogleQuotaService.NormalizeFeedId(state.FeedId);
+            if (feed.Equals("antigravity", StringComparison.OrdinalIgnoreCase)) { MinWidth = 310; MinHeight = 232; }
+            else if (feed.Contains("codex", StringComparison.OrdinalIgnoreCase) || feed.Contains("grok", StringComparison.OrdinalIgnoreCase)) { MinWidth = 310; MinHeight = 204; }
+            else { MinWidth = 310; MinHeight = 200; }
+        }
         Width = Math.Max(MinWidth, state.Width); Height = Math.Max(MinHeight, state.Height);
         Left = state.Left; Top = state.Top;
         // All persisted coordinates are WPF DIPs; native screen pixels never enter the config.
@@ -56,7 +66,7 @@ public partial class WidgetWindow : Window
         DragHandle.MouseLeftButtonDown += (_, args) => { if (State.Locked) return; dragRequested = true; StartOutlineDrag(); args.Handled = true; };
         PreviewMouseMove += (_, _) => { if (dragSession != null && Win32Interop.GetCursorPos(out var cursor)) dragSession.Update(cursor, true); };
         PreviewMouseLeftButtonUp += (_, _) => FinishOutlineDrag(false);
-        LostMouseCapture += (_, _) => { if (dragSession != null && Mouse.Captured != this && Mouse.Captured != Browser) FinishOutlineDrag(true); };
+        LostMouseCapture += (_, _) => { };
         Loaded += (_, _) =>
         {
             if (browserInitializationStarted) return;
@@ -115,6 +125,20 @@ public partial class WidgetWindow : Window
         if (!IsPinnedTop) Win32Interop.PlaceAboveDesktop(handle, owner);
         manager.Notes.RefreshLayer(true, cachedDesktopOwner);
     }
+    private static Task<CoreWebView2Environment> GetSharedEnvironmentAsync(string userData)
+    {
+        if (sharedEnvironmentTask != null &&
+            string.Equals(sharedEnvironmentUserData, userData, StringComparison.OrdinalIgnoreCase) &&
+            !sharedEnvironmentTask.IsFaulted &&
+            !sharedEnvironmentTask.IsCanceled)
+        {
+            return sharedEnvironmentTask;
+        }
+        sharedEnvironmentUserData = userData;
+        sharedEnvironmentTask = CoreWebView2Environment.CreateAsync(null, userData);
+        return sharedEnvironmentTask;
+    }
+
     private async Task InitializeBrowser()
     {
         BrowserInitializationCount++;
@@ -123,7 +147,7 @@ public partial class WidgetWindow : Window
         {
             Browser.DefaultBackgroundColor = System.Drawing.Color.Transparent;
             var userData = App.IsSelfTest ? Path.Combine(AppContext.BaseDirectory, "test-profiles") : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskWidgets", "WebView2");
-            var environment = await CoreWebView2Environment.CreateAsync(null, userData);
+            var environment = await GetSharedEnvironmentAsync(userData);
             if (disposed) return;
             var options = environment.CreateCoreWebView2ControllerOptions();
             options.ProfileName = virtualHost.Split('.')[0];
@@ -162,7 +186,11 @@ public partial class WidgetWindow : Window
                 if (State.WidgetName == "weather") seeds["location"] = new { name = city.Name, latitude = city.Lat, longitude = city.Lon };
                 else seeds["weather-card.city"] = city;
             }
-            if (seeds.Count > 0) await core.AddScriptToExecuteOnDocumentCreatedAsync("(()=>{try{const seeds=" + JsonSerializer.Serialize(seeds, MessageJson) + ";for(const [key,value] of Object.entries(seeds))if(localStorage.getItem(key)===null)localStorage.setItem(key,JSON.stringify(value));}catch{}})()");
+            if (State.WidgetName == "google-quota" && !string.IsNullOrWhiteSpace(State.FeedId))
+            {
+                seeds["google-quota.feedId"] = GoogleQuotaService.NormalizeFeedId(State.FeedId);
+            }
+            if (seeds.Count > 0) await core.AddScriptToExecuteOnDocumentCreatedAsync("(()=>{try{const seeds=" + JsonSerializer.Serialize(seeds, MessageJson) + ";for(const [key,value] of Object.entries(seeds))if(localStorage.getItem(key)===null)localStorage.setItem(key,typeof value==='string'?value:JSON.stringify(value));}catch{}})()");
             if (!disposed) core.Navigate($"https://{virtualHost}/index.html");
         }
         catch (Exception error) { if (!disposed) App.Report(error); }
@@ -175,83 +203,21 @@ public partial class WidgetWindow : Window
         {
             using var json = JsonDocument.Parse(e.WebMessageAsJson);
             if (!json.RootElement.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String) return;
-            if (IsSleeping && type.GetString() != "widgetContext") return;
-            switch (type.GetString())
+            string? messageType = type.GetString();
+            if (string.IsNullOrEmpty(messageType) || (IsSleeping && messageType != "widgetContext")) return;
+            if (manager.DispatchWidgetMessage(this, messageType, json.RootElement)) return;
+            switch (messageType)
             {
                 case "widgetContext":
                     if (WidgetKinds.Family(State.WidgetName) == "world-clock" && json.RootElement.TryGetProperty("timeZone", out var selectedZone) && selectedZone.ValueKind == JsonValueKind.String && WidgetZones.IsValid(selectedZone.GetString()) && State.TimeZone != selectedZone.GetString())
                     { State.TimeZone = selectedZone.GetString(); Title = "世界时钟 · " + WidgetKinds.Context(State); manager.ScheduleSave(); }
                     if (WidgetKinds.Family(State.WidgetName) == "weather-card" && json.RootElement.TryGetProperty("city", out var selectedCity) && selectedCity.ValueKind == JsonValueKind.Object)
                     { var city = JsonSerializer.Deserialize<WidgetCity>(selectedCity.GetRawText(), MessageJson); if (city != null && city.IsValid() && State.City != city) { State.City = city; Title = "天气 · " + city.Name; manager.ScheduleSave(); } }
+                    if (State.WidgetName == "google-quota" && json.RootElement.TryGetProperty("feedId", out var selectedFeed) && selectedFeed.ValueKind == JsonValueKind.String)
+                    { string normalizedFeed = GoogleQuotaService.NormalizeFeedId(selectedFeed.GetString()); if (State.FeedId != normalizedFeed) { State.FeedId = normalizedFeed; Title = "AI 配额 · " + WidgetKinds.QuotaFeedLabel(normalizedFeed); manager.ScheduleSave(); } }
                     break;
-                case "subscribeClipboard" when State.WidgetName == "clipboard-cache":
-                    manager.Clipboard.Subscribe(this, json.RootElement.TryGetProperty("enabled", out var clipboardEnabled) && clipboardEnabled.ValueKind == JsonValueKind.True); break;
-                case "requestClipboard" when State.WidgetName == "clipboard-cache": manager.Clipboard.Request(this); break;
-                case "copyClipboardEntry" when !State.Locked && State.WidgetName == "clipboard-cache":
-                    if (json.RootElement.TryGetProperty("id", out var clipboardId) && clipboardId.ValueKind == JsonValueKind.String) manager.Clipboard.Copy(this, clipboardId.GetString() ?? ""); break;
-                case "clearClipboardCache" when !State.Locked && State.WidgetName == "clipboard-cache": manager.Clipboard.Clear(this); break;
-                case "requestNotes" or "saveNoteHistory" or "readNoteHistory" or "startNoteDrag" or "endNoteDrag" or "cancelNoteDrag" or "closeDesktopNote" or "deleteNoteHistory" when State.WidgetName == "notes":
-                    manager.Notes.Handle(this, json.RootElement); break;
-                case "subscribeMedia" when State.WidgetName == "media-player":
-                    manager.Media.Subscribe(this, json.RootElement.TryGetProperty("enabled", out var mediaEnabled) && mediaEnabled.ValueKind == JsonValueKind.True); break;
-                case "mediaCommand" when !State.Locked && State.WidgetName == "media-player":
-                    if (json.RootElement.TryGetProperty("command", out var command) && command.ValueKind == JsonValueKind.String) _ = manager.Media.Command(this, command.GetString() ?? ""); break;
                 case "openWorkspaceTarget" when !State.Locked && State.WidgetName == "workspace-launcher":
                     if (json.RootElement.TryGetProperty("target", out var target) && target.ValueKind == JsonValueKind.String) WorkspaceLauncher.Open(this, target.GetString() ?? ""); break;
-                case "openEgressRadar" when !State.Locked && State.WidgetName == "egress-ip":
-                    manager.EgressIp.OpenRadar(this);
-                    break;
-                case "subscribeEgressIp" when State.WidgetName == "egress-ip":
-                    if (json.RootElement.TryGetProperty("enabled", out var egressFlag) && egressFlag.ValueKind == JsonValueKind.True)
-                        manager.EgressIp.Subscribe(this);
-                    else manager.EgressIp.Remove(this);
-                    break;
-                case "subscribeGoogleQuota" when State.WidgetName == "google-quota":
-                    if (json.RootElement.TryGetProperty("enabled", out var quotaFlag) && quotaFlag.ValueKind == JsonValueKind.True)
-                    {
-                        string? subFeedId = json.RootElement.TryGetProperty("feedId", out var subFeedProp) && subFeedProp.ValueKind == JsonValueKind.String
-                            ? subFeedProp.GetString()
-                            : null;
-                        manager.GoogleQuota.Subscribe(this, subFeedId);
-                    }
-                    else manager.GoogleQuota.Remove(this);
-                    break;
-                case "refreshGoogleQuota" when !State.Locked && State.WidgetName == "google-quota":
-                    string? refreshFeedId = json.RootElement.TryGetProperty("feedId", out var refreshFeedProp) && refreshFeedProp.ValueKind == JsonValueKind.String
-                        ? refreshFeedProp.GetString()
-                        : null;
-                    manager.GoogleQuota.RequestRefresh(refreshFeedId);
-                    break;
-                case "openGoogleQuotaLogin" when !State.Locked && State.WidgetName == "google-quota":
-                    string? loginFeedId = json.RootElement.TryGetProperty("feedId", out var loginFeedProp) && loginFeedProp.ValueKind == JsonValueKind.String
-                        ? loginFeedProp.GetString()
-                        : null;
-                    string? loginId = json.RootElement.TryGetProperty("id", out var loginIdProp) && loginIdProp.ValueKind == JsonValueKind.String
-                        ? loginIdProp.GetString()
-                        : null;
-                    string? loginUrl = json.RootElement.TryGetProperty("url", out var loginUrlProp) && loginUrlProp.ValueKind == JsonValueKind.String
-                        ? loginUrlProp.GetString()
-                        : null;
-                    manager.GoogleQuota.RequestLogin(loginFeedId, loginId, loginUrl);
-                    break;
-                case "subscribeSystemMetrics" when State.WidgetName == "system-monitor":
-                    MetricChannels channels = MetricChannels.None;
-                    if (json.RootElement.TryGetProperty("channels", out var list) && list.ValueKind == JsonValueKind.Array)
-                        foreach (var channel in list.EnumerateArray()) if (channel.ValueKind == JsonValueKind.String)
-                            channels |= channel.GetString() switch { "cpu" => MetricChannels.Cpu, "gpu" => MetricChannels.Gpu, "memory" => MetricChannels.Memory, _ => MetricChannels.None };
-                    manager.Telemetry.SubscribeMetrics(this, channels);
-                    break;
-                case "subscribeAudio" when State.WidgetName == "audio-control":
-                    bool audioEnabled = json.RootElement.TryGetProperty("enabled", out var audioFlag) && audioFlag.ValueKind == JsonValueKind.True;
-                    bool meterEnabled = json.RootElement.TryGetProperty("meter", out var meterFlag) && meterFlag.ValueKind == JsonValueKind.True;
-                    manager.Telemetry.SubscribeAudio(this, audioEnabled, meterEnabled);
-                    break;
-                case "setAudioVolume" when !State.Locked && State.WidgetName == "audio-control":
-                    if (json.RootElement.TryGetProperty("value", out var volumeValue) && volumeValue.ValueKind == JsonValueKind.Number && volumeValue.TryGetDouble(out var volume)) manager.Telemetry.SetVolume(this, volume);
-                    break;
-                case "setAudioMute" when !State.Locked && State.WidgetName == "audio-control":
-                    if (json.RootElement.TryGetProperty("muted", out var muteValue) && muteValue.ValueKind is JsonValueKind.True or JsonValueKind.False) manager.Telemetry.SetMute(this, muteValue.GetBoolean());
-                    break;
                 case "startDrag" when !State.Locked:
                     TraceInput("web-start");
                     dragRequested = true;
@@ -276,7 +242,7 @@ public partial class WidgetWindow : Window
     {
         if (disposed) return;
         disposed = true;
-        manager.EgressIp.Remove(this); manager.GoogleQuota.Remove(this); manager.Telemetry.Remove(this); manager.Media.Remove(this); manager.Notes.Remove(this); manager.Clipboard.Remove(this);
+        manager.DetachWindow(this);
         dragSession?.Dispose();
         source?.RemoveHook(WndProc);
         Browser.Dispose();
@@ -295,7 +261,7 @@ public partial class WidgetWindow : Window
         IsSleeping = sleeping;
         if (sleeping)
         {
-            FinishOutlineDrag(true); manager.EgressIp.Remove(this); manager.GoogleQuota.Remove(this); manager.Notes.Remove(this); manager.Telemetry.Remove(this); manager.Media.Remove(this); manager.Clipboard.Remove(this);
+            FinishOutlineDrag(true); manager.DetachWindow(this);
             Browser.Visibility = Visibility.Hidden; Hide();
         }
         else
@@ -350,16 +316,16 @@ public partial class WidgetWindow : Window
     {
         dragSession?.Dispose(); dragRequested = false;
         dragSession = new OutlineDragSession(this, origin, () => { dragSession = null; if (Mouse.Captured == this || Mouse.Captured == Browser) Mouse.Capture(null); }, edge);
-        if (!Mouse.Capture(Browser, CaptureMode.Element)) { dragSession.Dispose(); dragSession = null; }
+        // WS_EX_NOACTIVATE 窗口下 Mouse.Capture 可能返回 false；仅作尽力辅助，不再因捕获失败销毁拖拽会话。
+        Mouse.Capture(this, CaptureMode.SubTree);
     }
     private void StartOutlineDrag()
     {
         if (disposed || State.Locked || !dragRequested || dragSession != null || !Win32Interop.GetCursorPos(out var cursor)) return;
         var origin = pointerDown.HasValue && Environment.TickCount64 - pointerDownAt < 500 ? pointerDown.Value : cursor;
         dragSession = new OutlineDragSession(this, origin, () => { dragSession = null; dragRequested = false; if (Mouse.Captured == this || Mouse.Captured == Browser) Mouse.Capture(null); });
-        bool captured = Mouse.Capture(Browser, CaptureMode.Element);
-        TraceInput(captured ? "capture-ok" : "capture-failed");
-        if (!captured) { dragSession.Dispose(); dragSession = null; }
+        bool captured = Mouse.Capture(this, CaptureMode.SubTree);
+        TraceInput(captured ? "capture-ok" : "capture-fallback");
         pointerDown = null;
     }
     private void FinishOutlineDrag(bool cancel)
@@ -372,7 +338,7 @@ public partial class WidgetWindow : Window
     }
     private void TraceInput(string kind)
     {
-        if (App.IsSelfTest || ++inputTraceCount > 15) return;
+        if (!InputTraceEnabled || App.IsSelfTest || ++inputTraceCount > 15) return;
         try
         {
             string path = Path.Combine(AppContext.BaseDirectory, "input-trace.jsonl");
@@ -402,7 +368,7 @@ public partial class WidgetWindow : Window
         DragHandle.IsEnabled = !State.Locked;
         DragHandle.Visibility = State.Locked ? Visibility.Collapsed : Visibility.Visible;
         DragHandle.Opacity = State.Locked ? 0.2 : 1;
-        ResizeMode = State.Locked ? ResizeMode.NoResize : ResizeMode.CanResizeWithGrip;
+        ResizeMode = ResizeMode.NoResize;
         WindowChrome.GetWindowChrome(this).ResizeBorderThickness = new Thickness(0);
         ResizeHandles.Visibility = State.Locked ? Visibility.Collapsed : Visibility.Visible;
         PublishState();

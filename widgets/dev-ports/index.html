@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <link rel="stylesheet" href="https://assets.widgets.local/base.css" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="widget ports-card">
+    <main class="content">
+      <header class="header">
+        <div class="title-group">
+          <span class="dot" aria-hidden="true"></span>
+          <h1 class="title">本地端口雷达</h1>
+          <span id="portCount" class="badge">0</span>
+        </div>
+        <div class="actions functional-controls">
+          <button id="refreshBtn" class="icon-btn" type="button" title="刷新监听端口">↻</button>
+        </div>
+      </header>
+      <section id="list" class="list" aria-live="polite"></section>
+      <footer id="statusBar" class="status"></footer>
+    </main>
+  </div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

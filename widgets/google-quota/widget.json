@@ -1,7 +1,7 @@
 {
   "name": "AI 配额监控",
-  "defaultWidth": 340,
-  "defaultHeight": 260,
-  "minWidth": 260,
-  "minHeight": 170
+  "defaultWidth": 360,
+  "defaultHeight": 320,
+  "minWidth": 280,
+  "minHeight": 190
 }

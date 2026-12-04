@@ -1,16 +1,18 @@
 # Grok Bot / 外部采集器 Webhook 接入契约（Schema v2）
 
-## 1. 端点与鉴权
+## 1. 触发方式与快照落盘路径
 
-- **URL**：`POST http://<本机或Tailscale-IP>:19876/webhook/quota/{feedId}`
-  - 示例（Codex 账号池）：`POST http://127.0.0.1:19876/webhook/quota/codex-pool`
-- **Headers**：
-  - `Content-Type: application/json`
-  - `Authorization: Bearer <DESKWIDGETS_QUOTA_TOKEN>`
-- **DeskWidgets 宿主环境变量**：
-  - `DESKWIDGETS_QUOTA_TOKEN`（必填，未设置时不开启监听）
-  - `DESKWIDGETS_QUOTA_WEBHOOK_PREFIX`（可选，默认 `http://127.0.0.1:19876/webhook/quota/`）
-- **约束**：`feedId` 必须匹配 `^[a-z0-9_-]{1,48}$`，请求体不超过 256 KiB。
+- **DeskWidgets 触发方向（出站 POST）**：
+  - DeskWidgets 不监听本地端口；在小组件右上角「设置」弹窗中填写 Grok / 外部采集器的 **Webhook URL**（`http://` 或 `https://`）。
+  - 点击卡片刷新按钮 `↻` 时，DeskWidgets 会向该 URL 发送一次 `POST`（`Content-Type: application/json`）：
+    ```json
+    {"feedId":"codex-pool","event":"refresh","requestedAt":"2026-12-04T10:15:00+08:00"}
+    ```
+  - 同时会写入 `%LOCALAPPDATA%\DeskWidgets\quotas\refresh.request`，兼容本地文件监听型采集器。
+- **快照落盘路径**：
+  - 外部采集器 / Grok 同步通道将 Schema v2 JSON 写入：`%LOCALAPPDATA%\DeskWidgets\quotas\{feedId}.json`
+  - 建议采用「写临时文件再原子重命名覆盖」方式写入，DeskWidgets 监听到文件变更后 250 ms 防抖自动刷新卡片。
+- **约束**：`feedId` 必须匹配 `^[a-z0-9_-]{1,48}$`。
 
 ## 2. Codex 账号池推送示例（`codex-pool`）
 
@@ -26,6 +28,7 @@
     {
       "id": "codex-acc-1",
       "name": "Codex #1",
+      "plan": "Pro",
       "status": "ok",
       "summary": "5h 剩 78% · 周剩 62%",
       "metrics": [
@@ -36,6 +39,7 @@
     {
       "id": "codex-acc-2",
       "name": "Codex #2",
+      "plan": "Plus",
       "status": "rate_limited",
       "summary": "5h 已耗尽 · 1h 12m 后恢复",
       "metrics": [

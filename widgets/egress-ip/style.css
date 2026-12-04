@@ -59,6 +59,22 @@ h2 small { display: block; font-size: .85em; font-weight: 400; }
 #radar-open { color: #98dbff; font-size: .9em; text-decoration: underline; text-underline-offset: .2em; }
 footer { font-size: .88em; margin-top: 4px; }
 @container (max-width: 320px) {
-  .content { padding: 10px 12px; }
-  .source { grid-template-columns: 94px minmax(0, 1fr); gap: 6px; }
+  .content { padding: 10px 12px 8px; font-size: 12px; }
+  h1 { margin-inline-end: 82px; font-size: 0.95em; }
+  #public-ip { font-size: clamp(20px, 7cqw, 28px); margin-block: 1px 2px; }
+  .network { margin-block-end: 6px; line-height: 1.32; }
+  .source { grid-template-columns: 76px minmax(0, 1fr); gap: 6px; padding-block: 5px; }
+}
+
+@container (max-height: 215px) {
+  .content { padding: 9px 12px 7px; }
+  #public-ip { font-size: clamp(19px, 6.6cqw, 25px); margin-block: 1px 2px; }
+  .network { margin-block-end: 5px; font-size: 0.9em; line-height: 1.28; }
+  .source { padding-block: 4px; gap: 5px; font-size: 0.9em; }
+  .source:nth-of-type(n+2) { display: none; }
+  footer { display: none; }
+}
+
+@container (max-height: 175px) {
+  .signals { display: none; }
 }

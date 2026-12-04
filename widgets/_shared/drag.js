@@ -27,6 +27,7 @@ export function bindWidgetDrag(widget, send) {
 export function applyWidgetLock(widget, locked) {
   widget.classList.toggle('locked', locked);
   for (const control of widget.querySelectorAll('button,input,select,textarea')) {
+    if (control.dataset.allowLocked === 'true') continue;
     if (control.dataset.action === 'toggleLock') {
       control.setAttribute('aria-pressed', String(locked));
       control.setAttribute('aria-label', locked ? '解锁组件' : '锁定组件');

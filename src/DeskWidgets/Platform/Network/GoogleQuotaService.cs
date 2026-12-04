@@ -2,8 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Net;
-using System.Security.Cryptography;
+using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -13,24 +13,29 @@ using System.Windows.Threading;
 
 namespace DeskWidgets;
 
-internal sealed partial class GoogleQuotaService : IDisposable
+internal sealed partial class GoogleQuotaService : IWidgetService
 {
     private const string DefaultFeedId = "google-pro-1";
-    private const int MaxWebhookBodyBytes = 256 * 1024;
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     private readonly Dispatcher dispatcher;
     private readonly string quotaDir;
     private readonly string refreshTriggerPath;
     private readonly string loginTriggerPath;
+    private readonly string webhookConfigPath;
+    private readonly HttpClient httpClient;
+    private readonly GoogleQuotaCollectorHost collectorHost;
+    private readonly CancellationTokenSource disposeCts = new();
     private readonly Dictionary<WidgetWindow, string> subscribers = [];
+    private readonly Dictionary<string, int> feedAutoRefreshMinutes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DateTimeOffset> nextAutoRefreshAt = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> circuitTrippedFeeds = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, double> lastItemMinRemaining = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, JsonElement> latestSnapshots = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> dirtyFeeds = new(StringComparer.OrdinalIgnoreCase);
     private readonly DispatcherTimer debounceTimer;
+    private readonly DispatcherTimer autoPollTimer;
     private FileSystemWatcher? watcher;
-    private HttpListener? webhookListener;
-    private CancellationTokenSource? webhookCts;
-    private byte[]? webhookTokenBytes;
     private bool disposed;
 
     [GeneratedRegex("^[a-z0-9_-]{1,48}$", RegexOptions.CultureInvariant)]
@@ -44,6 +49,9 @@ internal sealed partial class GoogleQuotaService : IDisposable
             "DeskWidgets", "quotas");
         refreshTriggerPath = Path.Combine(quotaDir, "refresh.request");
         loginTriggerPath = Path.Combine(quotaDir, "login.request");
+        webhookConfigPath = Path.Combine(quotaDir, "webhook.config.json");
+        httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        collectorHost = new GoogleQuotaCollectorHost(quotaDir);
         debounceTimer = new DispatcherTimer(DispatcherPriority.Background, dispatcher)
         {
             Interval = TimeSpan.FromMilliseconds(250)
@@ -53,7 +61,11 @@ internal sealed partial class GoogleQuotaService : IDisposable
             debounceTimer.Stop();
             FlushDirtyFeeds();
         };
-        TryStartWebhook();
+        autoPollTimer = new DispatcherTimer(DispatcherPriority.Background, dispatcher)
+        {
+            Interval = TimeSpan.FromSeconds(60)
+        };
+        autoPollTimer.Tick += (_, _) => OnAutoPollTick();
     }
 
     internal static string NormalizeFeedId(string? raw)
@@ -62,38 +74,221 @@ internal sealed partial class GoogleQuotaService : IDisposable
         return FeedIdPattern().IsMatch(candidate) ? candidate : DefaultFeedId;
     }
 
-    internal void Subscribe(WidgetWindow window, string? rawFeedId = null)
+    internal static string? ValidateWebhookUrl(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        if (!Uri.TryCreate(raw.Trim(), UriKind.Absolute, out var uri)) return null;
+        return uri.Scheme is "http" or "https" ? uri.AbsoluteUri : null;
+    }
+
+    internal void Subscribe(WidgetWindow window, string? rawFeedId = null, int autoRefreshMinutes = -1)
     {
         if (disposed) return;
         string feedId = NormalizeFeedId(rawFeedId);
         bool wasEmpty = subscribers.Count == 0;
         subscribers[window] = feedId;
-        if (wasEmpty) StartWatching();
+        if (wasEmpty)
+        {
+            StartWatching();
+            if (!App.IsSelfTest) autoPollTimer.Start();
+        }
+
+        if (feedId.Equals("antigravity", StringComparison.OrdinalIgnoreCase))
+        {
+            feedAutoRefreshMinutes[feedId] = 10;
+            if (!nextAutoRefreshAt.ContainsKey(feedId))
+                nextAutoRefreshAt[feedId] = DateTimeOffset.UtcNow.AddMinutes(10);
+        }
+        else if (autoRefreshMinutes >= 0)
+        {
+            // Google 网页端风控约束：允许关闭(0)或 >=60 分钟低频
+            int clamped = autoRefreshMinutes == 0 ? 0 : Math.Max(60, autoRefreshMinutes);
+            feedAutoRefreshMinutes[feedId] = clamped;
+            if (clamped > 0)
+                nextAutoRefreshAt[feedId] = DateTimeOffset.UtcNow.AddMinutes(clamped).AddSeconds(Random.Shared.Next(-90, 91));
+            else
+                nextAutoRefreshAt.Remove(feedId);
+        }
 
         if (latestSnapshots.TryGetValue(feedId, out var cached))
             Push(window, feedId, cached);
         else
+        {
             LoadAndBroadcast(feedId);
+            if (feedId.Equals("antigravity", StringComparison.OrdinalIgnoreCase) &&
+                !File.Exists(Path.Combine(quotaDir, $"{feedId}.json")) &&
+                !App.IsSelfTest)
+            {
+                RequestRefresh(window, feedId);
+            }
+        }
     }
 
-    internal void Remove(WidgetWindow window)
+    private void OnAutoPollTick()
+    {
+        if (disposed || App.IsSelfTest || subscribers.Count == 0) return;
+        var now = DateTimeOffset.UtcNow;
+        foreach (var kv in feedAutoRefreshMinutes.ToArray())
+        {
+            string feedId = kv.Key;
+            int mins = kv.Value;
+            if (mins <= 0 || circuitTrippedFeeds.Contains(feedId)) continue;
+            if (!nextAutoRefreshAt.TryGetValue(feedId, out var due) || now < due) continue;
+
+            var activeWin = subscribers.FirstOrDefault(s => s.Value.Equals(feedId, StringComparison.OrdinalIgnoreCase) && !s.Key.IsSleeping).Key;
+            if (activeWin == null) continue;
+
+            int jitter = mins <= 15 ? Random.Shared.Next(-45, 46) : Random.Shared.Next(-120, 121);
+            nextAutoRefreshAt[feedId] = now.AddMinutes(mins).AddSeconds(jitter);
+
+            bool isAntigravity = feedId.Equals("antigravity", StringComparison.OrdinalIgnoreCase);
+            if (!isAntigravity && !File.Exists(Path.Combine(quotaDir, $"{feedId}.json"))) continue;
+
+            collectorHost.TriggerCollect(feedId, showWindowIfNeeded: false, onStatus: (msg, ok) =>
+            {
+                if (!ok && !isAntigravity) circuitTrippedFeeds.Add(feedId);
+                PostStatus(activeWin, feedId, msg, ok);
+            });
+        }
+    }
+
+    public void Remove(WidgetWindow window)
     {
         subscribers.Remove(window);
         if (subscribers.Count == 0) StopWatching();
     }
 
-    internal void RequestRefresh(string? rawFeedId = null)
+    public bool TryHandleMessage(WidgetWindow window, string type, JsonElement message)
+    {
+        if (window.State.WidgetName != "google-quota") return false;
+        switch (type)
+        {
+            case "subscribeGoogleQuota":
+                if (message.TryGetProperty("enabled", out var quotaFlag) && quotaFlag.ValueKind == JsonValueKind.True)
+                {
+                    string? subFeedId = message.TryGetProperty("feedId", out var subFeedProp) && subFeedProp.ValueKind == JsonValueKind.String
+                        ? subFeedProp.GetString()
+                        : null;
+                    int autoMins = message.TryGetProperty("autoRefreshMinutes", out var arm) && arm.TryGetInt32(out var m) ? m : -1;
+                    Subscribe(window, subFeedId, autoMins);
+                }
+                else
+                {
+                    Remove(window);
+                }
+                return true;
+            case "refreshGoogleQuota" when !window.State.Locked:
+                string? refreshFeedId = message.TryGetProperty("feedId", out var refreshFeedProp) && refreshFeedProp.ValueKind == JsonValueKind.String
+                    ? refreshFeedProp.GetString()
+                    : null;
+                string? webhookUrl = message.TryGetProperty("webhookUrl", out var webhookProp) && webhookProp.ValueKind == JsonValueKind.String
+                    ? webhookProp.GetString()
+                    : null;
+                string? webhookToken = message.TryGetProperty("webhookToken", out var tokenProp) && tokenProp.ValueKind == JsonValueKind.String
+                    ? tokenProp.GetString()
+                    : null;
+                RequestRefresh(window, refreshFeedId, webhookUrl, webhookToken);
+                return true;
+            case "openGoogleQuotaLogin" when !window.State.Locked:
+                string? loginFeedId = message.TryGetProperty("feedId", out var loginFeedProp) && loginFeedProp.ValueKind == JsonValueKind.String
+                    ? loginFeedProp.GetString()
+                    : null;
+                string? loginId = message.TryGetProperty("id", out var loginIdProp) && loginIdProp.ValueKind == JsonValueKind.String
+                    ? loginIdProp.GetString()
+                    : null;
+                string? loginUrl = message.TryGetProperty("url", out var loginUrlProp) && loginUrlProp.ValueKind == JsonValueKind.String
+                    ? loginUrlProp.GetString()
+                    : null;
+                RequestLogin(window, loginFeedId, loginId, loginUrl);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    internal static bool IsBuiltInGoogleFeed(string feedId) =>
+        feedId.StartsWith("google", StringComparison.OrdinalIgnoreCase)
+        || feedId.Equals("antigravity", StringComparison.OrdinalIgnoreCase);
+
+    internal void RequestRefresh(WidgetWindow? sourceWindow = null, string? rawFeedId = null, string? rawWebhookUrl = null, string? rawWebhookToken = null)
     {
         string feedId = NormalizeFeedId(rawFeedId);
         string payload = JsonSerializer.Serialize(new
         {
             feedId,
+            @event = "refresh",
             requestedAt = DateTimeOffset.Now
         });
         WriteSignal(refreshTriggerPath, payload);
+
+        var (fallbackUrl, fallbackToken) = ReadWebhookFallback(feedId);
+        string? safeUrl = ValidateWebhookUrl(rawWebhookUrl) ?? ValidateWebhookUrl(fallbackUrl);
+        string? token = NormalizeBearerToken(rawWebhookToken) ?? NormalizeBearerToken(fallbackToken);
+        if (safeUrl != null && !App.IsSelfTest && !disposed)
+        {
+            _ = TriggerWebhookAsync(sourceWindow, feedId, safeUrl, token, payload, disposeCts.Token);
+            return;
+        }
+
+        if (IsBuiltInGoogleFeed(feedId) && !App.IsSelfTest && !disposed)
+        {
+            circuitTrippedFeeds.Remove(feedId);
+            bool isAntigravity = feedId.Equals("antigravity", StringComparison.OrdinalIgnoreCase);
+            bool hasSnapshot = File.Exists(Path.Combine(quotaDir, $"{feedId}.json"));
+            PostStatus(sourceWindow, feedId, isAntigravity ? "正在读取 Antigravity 实时配额…" : hasSnapshot ? $"正在后台采集 {feedId}…" : $"正在唤起 {feedId} 登录与采集窗口…", ok: true);
+            dispatcher.BeginInvoke(() =>
+            {
+                if (disposed) return;
+                collectorHost.TriggerCollect(feedId, showWindowIfNeeded: !isAntigravity && !hasSnapshot, onStatus: (msg, ok) =>
+                {
+                    if (!ok && !isAntigravity) circuitTrippedFeeds.Add(feedId);
+                    PostStatus(sourceWindow, feedId, msg, ok);
+                });
+            });
+        }
     }
 
-    internal void RequestLogin(string? rawFeedId, string? itemId, string? loginUrl)
+    private static string? NormalizeBearerToken(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        string trimmed = raw.Trim();
+        if (trimmed.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+            trimmed = trimmed[7..].Trim();
+        return trimmed.Length > 0 ? trimmed : null;
+    }
+
+    private (string? Url, string? Token) ReadWebhookFallback(string feedId)
+    {
+        if (App.IsSelfTest || !File.Exists(webhookConfigPath)) return (null, null);
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(webhookConfigPath));
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return (null, null);
+            string? url = IsBuiltInGoogleFeed(feedId)
+                ? null
+                : root.TryGetProperty("webhookUrl", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() : null;
+            string? token = IsBuiltInGoogleFeed(feedId)
+                ? null
+                : root.TryGetProperty("webhookToken", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
+            if (root.TryGetProperty("feeds", out var feeds) && feeds.ValueKind == JsonValueKind.Object &&
+                feeds.TryGetProperty(feedId, out var feedEntry) && feedEntry.ValueKind == JsonValueKind.Object)
+            {
+                if (feedEntry.TryGetProperty("webhookUrl", out var fu) && fu.ValueKind == JsonValueKind.String) url = fu.GetString();
+                if (feedEntry.TryGetProperty("webhookToken", out var ft) && ft.ValueKind == JsonValueKind.String) token = ft.GetString();
+            }
+            return (url, token);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return (null, null);
+        }
+    }
+
+    internal void RequestLogin(string? rawFeedId, string? itemId, string? loginUrl) =>
+        RequestLogin(null, rawFeedId, itemId, loginUrl);
+
+    internal void RequestLogin(WidgetWindow? sourceWindow, string? rawFeedId, string? itemId, string? loginUrl)
     {
         if (string.IsNullOrWhiteSpace(itemId)) return;
         string feedId = NormalizeFeedId(rawFeedId);
@@ -108,6 +303,51 @@ internal sealed partial class GoogleQuotaService : IDisposable
             requestedAt = DateTimeOffset.Now
         });
         WriteSignal(loginTriggerPath, payload);
+
+        if (IsBuiltInGoogleFeed(feedId) && !App.IsSelfTest && !disposed)
+        {
+            dispatcher.BeginInvoke(() =>
+            {
+                if (disposed) return;
+                collectorHost.OpenLogin(feedId, safeUrl, onStatus: (msg, ok) => PostStatus(sourceWindow, feedId, msg, ok));
+            });
+        }
+    }
+
+    private async Task TriggerWebhookAsync(WidgetWindow? sourceWindow, string feedId, string webhookUrl, string? bearerToken, string payload, CancellationToken ct)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, webhookUrl)
+            {
+                Content = new StringContent(payload, Utf8NoBom, "application/json")
+            };
+            if (!string.IsNullOrEmpty(bearerToken))
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken);
+            using var response = await httpClient.SendAsync(request, ct).ConfigureAwait(false);
+            string message = response.IsSuccessStatusCode
+                ? $"已触发 Webhook ({(int)response.StatusCode})，等待快照写入…"
+                : $"Webhook 返回状态 {(int)response.StatusCode}";
+            PostStatus(sourceWindow, feedId, message, response.IsSuccessStatusCode);
+        }
+        catch (OperationCanceledException) when (disposed)
+        {
+            // 宿主退出时忽略取消
+        }
+        catch (Exception error) when (error is HttpRequestException or TaskCanceledException)
+        {
+            PostStatus(sourceWindow, feedId, $"Webhook 触发失败：{error.Message}", ok: false);
+        }
+    }
+
+    private void PostStatus(WidgetWindow? sourceWindow, string feedId, string message, bool ok)
+    {
+        if (disposed || sourceWindow == null) return;
+        dispatcher.BeginInvoke(() =>
+        {
+            if (disposed || !subscribers.TryGetValue(sourceWindow, out var currentFeed) || currentFeed != feedId) return;
+            sourceWindow.PostTelemetry(new { type = "googleQuotaStatus", feedId, ok, message });
+        });
     }
 
     private void WriteSignal(string targetPath, string content)
@@ -139,6 +379,7 @@ internal sealed partial class GoogleQuotaService : IDisposable
     private void StopWatching()
     {
         debounceTimer.Stop();
+        autoPollTimer.Stop();
         dirtyFeeds.Clear();
         watcher?.Dispose();
         watcher = null;
@@ -177,7 +418,8 @@ internal sealed partial class GoogleQuotaService : IDisposable
         string path = Path.Combine(quotaDir, $"{feedId}.json");
         if (!File.Exists(path))
         {
-            BroadcastError(targets, feedId, $"尚未找到 {feedId}.json 快照，请确认采集器或 Webhook 已写入。");
+            latestSnapshots.Remove(feedId);
+            BroadcastError(targets, feedId, $"尚未找到 {feedId}.json 快照，请确认采集器已写入。");
             return;
         }
         try
@@ -186,11 +428,55 @@ internal sealed partial class GoogleQuotaService : IDisposable
             using var doc = JsonDocument.Parse(raw);
             JsonElement cloned = doc.RootElement.Clone();
             latestSnapshots[feedId] = cloned;
+            CheckQuotaTransitions(feedId, cloned);
             foreach (var window in targets) Push(window, feedId, cloned);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
+            latestSnapshots.Remove(feedId);
             BroadcastError(targets, feedId, $"读取 {feedId}.json 失败：{error.Message}");
+        }
+    }
+
+    private void CheckQuotaTransitions(string feedId, JsonElement snapshot)
+    {
+        if (App.IsSelfTest || !snapshot.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
+            return;
+        string cardTitle = snapshot.TryGetProperty("title", out var tp) && tp.ValueKind == JsonValueKind.String ? tp.GetString() ?? feedId : feedId;
+        foreach (var item in items.EnumerateArray())
+        {
+            string id = item.TryGetProperty("id", out var idp) && idp.ValueKind == JsonValueKind.String ? idp.GetString() ?? "" : "";
+            string name = item.TryGetProperty("name", out var np) && np.ValueKind == JsonValueKind.String ? np.GetString() ?? id : id;
+            if (string.IsNullOrWhiteSpace(id)) continue;
+            string status = item.TryGetProperty("status", out var sp) && sp.ValueKind == JsonValueKind.String ? sp.GetString() ?? "ok" : "ok";
+
+            double minRem = status == "rate_limited" ? 0 : 100;
+            bool hasMetric = status == "rate_limited";
+            if (item.TryGetProperty("metrics", out var mp) && mp.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var m in mp.EnumerateArray())
+                {
+                    double used = m.TryGetProperty("used", out var u) && u.TryGetDouble(out var uv) ? uv : 0;
+                    double limit = m.TryGetProperty("limit", out var l) && l.TryGetDouble(out var lv) ? lv : 0;
+                    if (limit > 0)
+                    {
+                        hasMetric = true;
+                        double rem = Math.Clamp((1.0 - used / limit) * 100.0, 0, 100);
+                        if (rem < minRem) minRem = rem;
+                    }
+                }
+            }
+            if (!hasMetric) continue;
+
+            string key = $"{feedId}:{id}";
+            bool hadPrev = lastItemMinRemaining.TryGetValue(key, out double prevRem);
+            lastItemMinRemaining[key] = minRem;
+            if (!hadPrev) continue;
+
+            if (prevRem > 15 && minRem <= 15)
+                App.NotifyBalloon($"{cardTitle} 额度提醒", $"{name} 剩余额度仅剩 {Math.Round(minRem)}%", warning: true);
+            else if (prevRem <= 15 && minRem >= 80)
+                App.NotifyBalloon($"{cardTitle} 额度已恢复", $"{name} 已重置至 {Math.Round(minRem)}%", warning: false);
         }
     }
 
@@ -203,181 +489,6 @@ internal sealed partial class GoogleQuotaService : IDisposable
             window.PostTelemetry(new { type = "googleQuotaError", feedId, message });
     }
 
-    private void TryStartWebhook()
-    {
-        if (App.IsSelfTest || !HttpListener.IsSupported) return;
-        string? token = Environment.GetEnvironmentVariable("DESKWIDGETS_QUOTA_TOKEN");
-        if (string.IsNullOrWhiteSpace(token)) return;
-
-        string prefix = Environment.GetEnvironmentVariable("DESKWIDGETS_QUOTA_WEBHOOK_PREFIX")
-            ?? "http://127.0.0.1:19876/webhook/quota/";
-        if (!prefix.EndsWith('/')) prefix += "/";
-
-        try
-        {
-            var listener = new HttpListener();
-            listener.Prefixes.Add(prefix);
-            listener.Start();
-            webhookTokenBytes = Utf8NoBom.GetBytes(token.Trim());
-            webhookListener = listener;
-            webhookCts = new CancellationTokenSource();
-            _ = Task.Run(() => RunWebhookLoopAsync(listener, webhookCts.Token));
-        }
-        catch (Exception error) when (error is HttpListenerException or InvalidOperationException or PlatformNotSupportedException)
-        {
-            System.Diagnostics.Trace.WriteLine($"Quota webhook listener skipped: {error.Message}");
-        }
-    }
-
-    private async Task RunWebhookLoopAsync(HttpListener listener, CancellationToken ct)
-    {
-        while (!ct.IsCancellationRequested && listener.IsListening)
-        {
-            HttpListenerContext context;
-            try
-            {
-                context = await listener.GetContextAsync().ConfigureAwait(false);
-            }
-            catch (Exception error) when (error is HttpListenerException or ObjectDisposedException or InvalidOperationException)
-            {
-                break;
-            }
-            _ = Task.Run(() => HandleWebhookRequestAsync(context), ct);
-        }
-    }
-
-    private async Task HandleWebhookRequestAsync(HttpListenerContext context)
-    {
-        try
-        {
-            var req = context.Request;
-            if (!HttpMethodsEqual(req.HttpMethod, "POST"))
-            {
-                await WriteJsonResponseAsync(context.Response, 405, new { ok = false, error = "method_not_allowed" }).ConfigureAwait(false);
-                return;
-            }
-            if (!IsAuthorized(req.Headers["Authorization"]))
-            {
-                await WriteJsonResponseAsync(context.Response, 401, new { ok = false, error = "unauthorized" }).ConfigureAwait(false);
-                return;
-            }
-
-            string path = req.Url?.AbsolutePath ?? "";
-            string? feedId = ExtractFeedId(path);
-            if (feedId == null)
-            {
-                await WriteJsonResponseAsync(context.Response, 400, new { ok = false, error = "invalid_feed_id" }).ConfigureAwait(false);
-                return;
-            }
-
-            string? body = await ReadBoundedBodyAsync(req.InputStream, MaxWebhookBodyBytes).ConfigureAwait(false);
-            if (body == null)
-            {
-                await WriteJsonResponseAsync(context.Response, 413, new { ok = false, error = "payload_too_large" }).ConfigureAwait(false);
-                return;
-            }
-
-            using (var doc = JsonDocument.Parse(body))
-            {
-                if (doc.RootElement.ValueKind != JsonValueKind.Object ||
-                    !doc.RootElement.TryGetProperty("items", out var itemsProp) ||
-                    itemsProp.ValueKind != JsonValueKind.Array)
-                {
-                    await WriteJsonResponseAsync(context.Response, 400, new { ok = false, error = "missing_items_array" }).ConfigureAwait(false);
-                    return;
-                }
-            }
-
-            WriteSnapshotAtomically(feedId, body);
-            await WriteJsonResponseAsync(context.Response, 200, new { ok = true, feedId, writtenAt = DateTimeOffset.Now }).ConfigureAwait(false);
-        }
-        catch (JsonException)
-        {
-            await WriteJsonResponseAsync(context.Response, 400, new { ok = false, error = "invalid_json" }).ConfigureAwait(false);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or HttpListenerException)
-        {
-            try { await WriteJsonResponseAsync(context.Response, 500, new { ok = false, error = "write_failed" }).ConfigureAwait(false); }
-            catch { }
-        }
-    }
-
-    private static bool HttpMethodsEqual(string? actual, string expected) =>
-        string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase);
-
-    private bool IsAuthorized(string? header)
-    {
-        if (webhookTokenBytes == null || string.IsNullOrWhiteSpace(header)) return false;
-        const string prefix = "Bearer ";
-        if (!header.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
-        byte[] provided = Utf8NoBom.GetBytes(header[prefix.Length..].Trim());
-        return provided.Length == webhookTokenBytes.Length &&
-               CryptographicOperations.FixedTimeEquals(provided, webhookTokenBytes);
-    }
-
-    private static string? ExtractFeedId(string absolutePath)
-    {
-        string[] segments = absolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (segments.Length == 0) return null;
-        string candidate = segments[^1].Trim().ToLowerInvariant();
-        return FeedIdPattern().IsMatch(candidate) ? candidate : null;
-    }
-
-    private static async Task<string?> ReadBoundedBodyAsync(Stream stream, int maxBytes)
-    {
-        using var buffer = new MemoryStream();
-        byte[] chunk = new byte[8192];
-        int total = 0;
-        int read;
-        while ((read = await stream.ReadAsync(chunk).ConfigureAwait(false)) > 0)
-        {
-            total += read;
-            if (total > maxBytes) return null;
-            buffer.Write(chunk, 0, read);
-        }
-        return Utf8NoBom.GetString(buffer.ToArray());
-    }
-
-    private void WriteSnapshotAtomically(string feedId, string jsonBody)
-    {
-        Directory.CreateDirectory(quotaDir);
-        string targetPath = Path.Combine(quotaDir, $"{feedId}.json");
-        string tempPath = Path.Combine(quotaDir, $"{feedId}.{Guid.NewGuid():N}.tmp");
-        try
-        {
-            File.WriteAllText(tempPath, jsonBody, Utf8NoBom);
-            for (int attempt = 0; ; attempt++)
-            {
-                try
-                {
-                    File.Move(tempPath, targetPath, overwrite: true);
-                    return;
-                }
-                catch (IOException) when (attempt < 4)
-                {
-                    Thread.Sleep(40 * (attempt + 1));
-                }
-            }
-        }
-        finally
-        {
-            if (File.Exists(tempPath))
-            {
-                try { File.Delete(tempPath); } catch (IOException) { }
-            }
-        }
-    }
-
-    private static async Task WriteJsonResponseAsync(HttpListenerResponse response, int statusCode, object payload)
-    {
-        byte[] data = Utf8NoBom.GetBytes(JsonSerializer.Serialize(payload));
-        response.StatusCode = statusCode;
-        response.ContentType = "application/json; charset=utf-8";
-        response.ContentLength64 = data.Length;
-        await response.OutputStream.WriteAsync(data).ConfigureAwait(false);
-        response.OutputStream.Close();
-    }
-
     public void Dispose()
     {
         if (disposed) return;
@@ -385,10 +496,9 @@ internal sealed partial class GoogleQuotaService : IDisposable
         StopWatching();
         subscribers.Clear();
         latestSnapshots.Clear();
-        webhookCts?.Cancel();
-        webhookCts?.Dispose();
-        webhookCts = null;
-        try { webhookListener?.Stop(); webhookListener?.Close(); } catch { }
-        webhookListener = null;
+        disposeCts.Cancel();
+        disposeCts.Dispose();
+        httpClient.Dispose();
+        collectorHost.Dispose();
     }
 }

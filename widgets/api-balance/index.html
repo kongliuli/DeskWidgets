@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <link rel="stylesheet" href="https://assets.widgets.local/base.css" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="widget balance-card">
+    <main class="content">
+      <header class="header">
+        <div class="title-group">
+          <span class="dot" aria-hidden="true"></span>
+          <h1 id="titleEl" class="title">AI API 余额</h1>
+        </div>
+        <div class="actions functional-controls">
+          <span id="updatedAt" class="updated">--:--</span>
+          <button id="refreshBtn" class="icon-btn" type="button" title="查询最新余额">↻</button>
+        </div>
+      </header>
+      <section id="list" class="list" aria-live="polite"></section>
+      <footer id="statusBar" class="status"></footer>
+    </main>
+  </div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

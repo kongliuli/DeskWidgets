@@ -2,27 +2,31 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
-  <link rel="stylesheet" href="https://assets.widgets.local/appearance.css" />
+  <link rel="stylesheet" href="https://assets.widgets.local/base.css" />
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
   <div class="widget quota-card">
-    <div class="header">
-      <div class="title-group">
-        <span id="cardTitle" class="title">AI 配额监控</span>
-        <select id="feedSelect" class="feed-select" title="切换监控数据源">
-          <option value="google-pro-1">Google Pro #1</option>
-          <option value="google-pro-2">Google Pro #2</option>
-          <option value="codex-pool">Codex 账号池</option>
-        </select>
-      </div>
-      <div class="actions">
-        <span id="updatedAt" class="muted">--:--</span>
-        <button id="refreshBtn" class="icon-btn" type="button" title="立即刷新">↻</button>
-      </div>
-    </div>
-    <div id="list" class="list"></div>
-    <div id="statusBar" class="status muted">等待采集快照…</div>
+    <main class="content">
+      <header class="header">
+        <div class="title-group">
+          <span id="providerDot" class="provider-dot" aria-hidden="true"></span>
+          <div class="title-meta">
+            <h1 id="cardTitle" class="title">AI 配额监控</h1>
+            <span id="feedBadge" class="feed-badge">google-pro-1</span>
+          </div>
+        </div>
+        <div class="actions functional-controls">
+          <button id="modeBtn" class="mode-btn" type="button" title="切换显示剩余 / 已用">剩余</button>
+          <span id="updatedAt" class="updated-at">--:--</span>
+          <button id="refreshBtn" class="icon-btn" type="button" title="立即刷新" aria-label="立即刷新">↻</button>
+        </div>
+      </header>
+      <nav id="feedTabs" class="feed-tabs functional-controls" hidden aria-label="多源切换"></nav>
+      <section id="list" class="list" aria-live="polite"></section>
+      <footer id="statusBar" class="status muted">等待采集快照…</footer>
+    </main>
+    <div id="hoverTip" class="hover-tip" role="tooltip" hidden></div>
   </div>
   <script type="module" src="./app.js"></script>
 </body>

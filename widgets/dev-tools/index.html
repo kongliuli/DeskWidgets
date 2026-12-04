@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <link rel="stylesheet" href="https://assets.widgets.local/base.css" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="widget tools-card">
+    <main class="content">
+      <header class="header">
+        <div class="title-group">
+          <span class="dot" aria-hidden="true"></span>
+          <h1 class="title">开发百宝箱</h1>
+        </div>
+        <nav id="tabs" class="tabs functional-controls">
+          <button type="button" data-tab="time" class="active">时间戳</button>
+          <button type="button" data-tab="uuid">UUID</button>
+          <button type="button" data-tab="json">JSON</button>
+          <button type="button" data-tab="codec">编解码</button>
+        </nav>
+      </header>
+      <section id="panel" class="panel functional-controls"></section>
+      <footer id="statusBar" class="status">纯离线 · 零后台开销</footer>
+    </main>
+  </div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

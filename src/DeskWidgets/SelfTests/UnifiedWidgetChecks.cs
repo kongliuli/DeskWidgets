@@ -14,7 +14,7 @@ internal static class UnifiedWidgetChecks
     {
         static void Check(bool ok, string reason) { if (!ok) throw new InvalidOperationException(reason); }
         var catalog = manager.Catalog();
-        Check(catalog.Count == 12 && catalog.Count(d => WidgetKinds.Family(d.Directory) == "world-clock") == 1 && catalog.Count(d => WidgetKinds.Family(d.Directory) == "weather-card") == 1, "Clock aliases and legacy weather become two catalog families");
+        Check(catalog.Count == 17 && catalog.Count(d => WidgetKinds.Family(d.Directory) == "world-clock") == 1 && catalog.Count(d => WidgetKinds.Family(d.Directory) == "weather-card") == 1, "Clock aliases and legacy weather become two catalog families");
         Check(WidgetKinds.Context(new WidgetState { WidgetName = "clock-beijing" }) == "北京" && WidgetKinds.Context(new WidgetState { WidgetName = "clock-new-york" }) == "纽约 · 美东", "Legacy region fallback preserves old config without migration");
         await Application.Current.Dispatcher.InvokeAsync(static () => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle); await manager.WaitForWindowsAsync();
         foreach (var legacy in manager.OpenWindows.Where(w => w.State.WidgetName is "clock-beijing" or "clock-new-york" or "clock-los-angeles"))

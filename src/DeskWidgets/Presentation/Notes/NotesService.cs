@@ -10,7 +10,7 @@ using System.Windows.Threading;
 using DeskWidgets.Core;
 
 namespace DeskWidgets;
-internal sealed class NotesService : IDisposable
+internal sealed class NotesService : IWidgetService
 {
     private readonly WidgetManager manager;
     private readonly INoteHistoryRepository historyRepository;
@@ -101,7 +101,14 @@ internal sealed class NotesService : IDisposable
         var note = Find(id); if (note.Pinned) throw new InvalidOperationException("请先关闭桌面便签，再删除历史记录。");
         notes.Remove(note); try { Save(); } catch { notes.Add(note); throw; } Publish();
     }
-    internal void Remove(WidgetWindow owner) { if (dragOwner == owner) CancelDrag(); }
+    public void Remove(WidgetWindow owner) { if (dragOwner == owner) CancelDrag(); }
+    public bool TryHandleMessage(WidgetWindow window, string type, JsonElement message)
+    {
+        if (window.State.WidgetName != "notes") return false;
+        if (type is not ("requestNotes" or "saveNoteHistory" or "readNoteHistory" or "startNoteDrag" or "endNoteDrag" or "cancelNoteDrag" or "closeDesktopNote" or "deleteNoteHistory")) return false;
+        Handle(window, message);
+        return true;
+    }
     private void CancelDrag() { dragTimer.Stop(); preview?.Close(); preview = null; dragging = null; dragOwner = null; }
     internal void RefreshLayer(bool force = false, nint? cachedDesktopOwner = null) { if (sleeping) return; foreach (var window in pinned.Values) window.ApplyLayer(force, cachedDesktopOwner); }
     internal void SavePositions() { if (pinned.Count == 0) return; foreach (var window in pinned.Values) window.CaptureState(); Save(); }

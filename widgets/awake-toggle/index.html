@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <link rel="stylesheet" href="https://assets.widgets.local/base.css" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="widget awake-card" data-active="false">
+    <main class="content">
+      <header class="header">
+        <div class="title-group">
+          <span class="dot" aria-hidden="true"></span>
+          <h1 class="title">防休眠 · Awake</h1>
+        </div>
+        <button id="offBtn" class="off-btn functional-controls" type="button" hidden>立即关闭</button>
+      </header>
+      <div class="hero">
+        <div id="stateText" class="state-text">已关闭</div>
+        <div id="subText" class="sub-text">按系统默认电源计划休眠</div>
+      </div>
+      <div class="presets functional-controls">
+        <button type="button" data-mins="30">30m</button>
+        <button type="button" data-mins="60">1h</button>
+        <button type="button" data-mins="120">2h</button>
+        <button type="button" data-mins="-1">持续</button>
+      </div>
+      <label class="screen-toggle functional-controls">
+        <input id="keepScreen" type="checkbox" checked />
+        <span>同时保持屏幕常亮（退出程序自动释放）</span>
+      </label>
+    </main>
+  </div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -2,6 +2,6 @@
   "name": "出口 IP 检测",
   "defaultWidth": 410,
   "defaultHeight": 350,
-  "minWidth": 270,
-  "minHeight": 170
+  "minWidth": 310,
+  "minHeight": 192
 }

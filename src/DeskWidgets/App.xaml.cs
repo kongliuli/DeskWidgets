@@ -12,7 +12,13 @@ public partial class App : Application
 {
     internal static bool IsSelfTest { get; private set; }
     internal static bool IsExiting => Current is App app && app.exiting;
+    private const string ShowCenterEventName = @"Local\DeskWidgets.ShowCenter";
+    private const string ExitEventName = @"Local\DeskWidgets.Exit";
     private Mutex? mutex;
+    private EventWaitHandle? showCenterEvent;
+    private RegisteredWaitHandle? showCenterRegistration;
+    private EventWaitHandle? exitEvent;
+    private RegisteredWaitHandle? exitRegistration;
     private WidgetManager? manager;
     private TrayService? tray;
     private bool exiting;
@@ -42,10 +48,27 @@ public partial class App : Application
     {
         base.OnStartup(e);
         IsSelfTest = Array.Exists(e.Args, arg => arg == "--self-test");
+        if (!IsSelfTest && Array.Exists(e.Args, arg => arg == "--exit"))
+        {
+            if (EventWaitHandle.TryOpenExisting(ExitEventName, out var quit))
+            {
+                using (quit) quit.Set();
+            }
+            Shutdown();
+            return;
+        }
         if (IsSelfTest && (!Array.Exists(e.Args, arg => arg == "--isolated-test") || File.Exists(Path.Combine(AppContext.BaseDirectory, "config.json")) || File.Exists(Path.Combine(AppContext.BaseDirectory, "notes-history.json")))) { Shutdown(2); return; }
         string mutexName = IsSelfTest ? @"Local\DeskWidgets.Test." + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(AppContext.BaseDirectory)))[..16] : @"Local\DeskWidgets.Host";
         mutex = new Mutex(true, mutexName, out bool first);
-        if (!first) { Shutdown(); return; }
+        if (!first)
+        {
+            if (!IsSelfTest && EventWaitHandle.TryOpenExisting(ShowCenterEventName, out var wake))
+            {
+                using (wake) wake.Set();
+            }
+            Shutdown();
+            return;
+        }
         DispatcherUnhandledException += (_, args) => { Report(args.Exception); args.Handled = true; };
         try
         {
@@ -54,7 +77,22 @@ public partial class App : Application
             if (IsSelfTest) { HostChecks.Run(); return; }
             manager = CreateWidgetManager();
             tray = new TrayService(manager);
+            showCenterEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowCenterEventName);
+            showCenterRegistration = ThreadPool.RegisterWaitForSingleObject(
+                showCenterEvent,
+                (_, _) => Dispatcher.BeginInvoke(() => { if (!exiting) tray?.ShowCenter(); }),
+                null,
+                Timeout.Infinite,
+                executeOnlyOnce: false);
+            exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ExitEventName);
+            exitRegistration = ThreadPool.RegisterWaitForSingleObject(
+                exitEvent,
+                (_, _) => Dispatcher.BeginInvoke(ExitGracefully),
+                null,
+                Timeout.Infinite,
+                executeOnlyOnce: false);
             manager.Restore();
+            if (Array.Exists(e.Args, arg => arg == "--center")) tray.ShowCenter();
         }
         catch (Exception error) { Report(error); Shutdown(1); }
     }
@@ -72,6 +110,12 @@ public partial class App : Application
     internal static JsonNoteHistoryRepository CreateNoteHistoryRepository() =>
         new(Path.Combine(AppContext.BaseDirectory, "notes-history.json"));
 
+    internal static void NotifyBalloon(string title, string message, bool warning = false)
+    {
+        if (IsSelfTest || IsExiting || Current is not App app || app.tray == null) return;
+        app.Dispatcher.BeginInvoke(() => app.tray?.ShowNotification(title, message, warning));
+    }
+
     internal static void Report(Exception error)
     {
         try { File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "DeskWidgets.log"), $"{DateTimeOffset.Now:O} {error}\n"); }
@@ -81,6 +125,10 @@ public partial class App : Application
     }
     protected override void OnExit(ExitEventArgs e)
     {
+        showCenterRegistration?.Unregister(null);
+        showCenterEvent?.Dispose();
+        exitRegistration?.Unregister(null);
+        exitEvent?.Dispose();
         manager?.Dispose();
         tray?.Dispose();
         mutex?.Dispose();
